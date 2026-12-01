@@ -18,12 +18,13 @@ final class MenuBarIconContainer: NSView {
     init(content: NSView) {
         self.content = content
         super.init(frame: content.frame)
+        content.autoresizingMask = [.width]
         addSubview(content)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) не используется") }
 
-    // Клики проходят насквозь к кнопке строки меню, она сама открывает меню и переключает VPN
+    // Клики обрабатывает системная кнопка строки меню.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
@@ -37,8 +38,10 @@ final class MenuBarIconContainer: NSView {
     }
 
     private func matchMenuBar() {
-        let match = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
-        let dark = match == .darkAqua || match == .vibrantDark
-        content.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let match = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+        let name: NSAppearance.Name = match == .darkAqua ? .darkAqua : .aqua
+        if content.appearance?.name != name {
+            content.appearance = NSAppearance(named: name)
+        }
     }
 }

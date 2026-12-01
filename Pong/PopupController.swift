@@ -21,9 +21,6 @@ final class PopupController: NSObject {
     private weak var anchor: NSStatusBarButton?
     private var monitors: [Any] = []
     private(set) var isOpen = false
-    /// Повторный левый клик по иконке, который закрыл окно. Кнопка трея его не получает
-    var onAnchorPress: (@MainActor () -> Void)?
-
     init(model: TimerModel) {
         self.model = model
         ruler = RulerController(model: model)
@@ -154,12 +151,10 @@ final class PopupController: NSObject {
     private func installMonitors() {
         removeMonitors()
 
-        // Клик в другом приложении закрывает окно.
-        // Клик по нашей иконке сюда не относится: его разбирает handleLocal
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+        // Клики в строке меню обрабатывает AppKit. Мониторы закрывают окно при кликах вне неё.
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, !self.isMouseOnAnchor() else { return }
-                self.close()
+                self?.dismissOnOutsidePress(event)
             }
         }) {
             monitors.append(global)
@@ -182,20 +177,7 @@ final class PopupController: NSObject {
     private func handleLocal(_ event: NSEvent) -> Bool {
         switch event.type {
         case .leftMouseDown, .rightMouseDown:
-            if event.window === panel { return false }
-
-            if isMouseOnAnchor() {
-                // Повторный левый клик по иконке закрывает окно прямо здесь, а событие гасим.
-                // Иначе до кнопки дойдёт тот же клик, и она откроет окно заново.
-                // Правый клик и Ctrl+клик пропускаем: кнопка сама закроет окно и покажет меню
-                let opensMenu = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
-                if opensMenu { return false }
-                onAnchorPress?()
-                close()
-                return true
-            }
-
-            close()
+            dismissOnOutsidePress(event)
             return false
 
         case .scrollWheel:
@@ -212,13 +194,18 @@ final class PopupController: NSObject {
         }
     }
 
-    /// Курсор над иконкой в трее. Смотрим по координатам экрана, а не по окну события:
-    /// окно у кликов по строке меню бывает не тем, что у кнопки
-    private func isMouseOnAnchor() -> Bool {
-        guard let button = anchor, let window = button.window else { return false }
-        let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
-        // Запас по вертикали: самый верхний пиксель экрана тоже считается кликом по иконке
-        return rect.insetBy(dx: 0, dy: -2).contains(NSEvent.mouseLocation)
+    private func dismissOnOutsidePress(_ event: NSEvent) {
+        guard event.window !== panel else { return }
+        if let eventWindow = event.window, eventWindow === anchor?.window { return }
+
+        let location = event.window?.convertPoint(toScreen: event.locationInWindow)
+            ?? event.locationInWindow
+        let isInMenuBar = NSScreen.screens.contains { screen in
+            let lowerEdge = min(screen.visibleFrame.maxY, screen.frame.maxY - NSStatusBar.system.thickness)
+            return location.x >= screen.frame.minX && location.x < screen.frame.maxX
+                && location.y >= lowerEdge && location.y <= screen.frame.maxY
+        }
+        if !isInMenuBar { close() }
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {

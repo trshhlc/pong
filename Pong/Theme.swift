@@ -28,7 +28,7 @@ enum Metrics {
     /// Отступ текста от края капсулы
     static let capsulePadding: CGFloat = 8
     /// Отступ капсулы от края кнопки в трее: по бокам и сверху-снизу
-    static let capsuleInset: CGFloat = 2
+    static let capsuleInset: CGFloat = 5
     static let capsuleVInset: CGFloat = 2.5
     /// Сторона квадрата в покое — это высота капсулы: высота строки меню без отступов
     @MainActor static var trayIconSide: CGFloat {

@@ -23,6 +23,7 @@ final class StatusItemController: NSObject {
     private let menu = NSMenu()
     private let loginItem = NSMenuItem(title: "Launch at Login", action: nil, keyEquivalent: "")
 
+    private weak var icon: MenuBarIconContainer?
     private var width = SpringValue(Metrics.idleWidth)
     private var displayLink: CADisplayLink?
     private var lastFrame: CFTimeInterval = 0
@@ -37,10 +38,6 @@ final class StatusItemController: NSObject {
         setUpButton()
         setUpMenu()
 
-        // Повторный клик, который закрывает окно, перехватывает PopupController,
-        // поэтому о нём он сообщает сам — иконка тоже должна «нажаться»
-        popup.onAnchorPress = { [weak self] in self?.tray.clicks += 1 }
-
         // Ширина зависит от состояния и длины текста времени.
         // Пока идёт подача, трей остаётся квадратом, хотя время уже идёт
         model.$state
@@ -54,14 +51,15 @@ final class StatusItemController: NSObject {
     private func setUpButton() {
         guard let button = statusItem.button else { return }
 
-        let host = PassthroughHostingView(rootView: StatusItemView(model: model, tray: tray))
-        host.sizingOptions = []
-        host.frame = NSRect(x: 0, y: 0, width: Metrics.idleWidth, height: NSStatusBar.system.thickness)
-        host.autoresizingMask = [.width, .height]
+        let host = NSHostingView(rootView: StatusItemView(model: model, tray: tray))
+        host.frame = NSRect(x: 0, y: 0, width: statusItem.length, height: NSStatusBar.system.thickness)
         // Как в paw: обычное aqua/darkAqua убирает серый оттенок .primary в строке меню.
         let icon = MenuBarIconContainer(content: host)
-        icon.autoresizingMask = [.width, .height]
         button.addSubview(icon)
+        // AppKit может выделить место в строке меню до того, как кнопка получит размер.
+        // Задаём размер иконки явно, чтобы она поместилась и в системный снимок кнопки.
+        button.frame = icon.frame
+        self.icon = icon
 
         button.target = self
         button.action = #selector(handleClick(_:))
@@ -80,8 +78,9 @@ final class StatusItemController: NSObject {
     // MARK: - Клики
 
     @objc private func handleClick(_ sender: NSStatusBarButton) {
-        guard let event = NSApp.currentEvent else { return }
-        let isRight = event.type == .rightMouseUp || event.modifierFlags.contains(.control)
+        let event = NSApp.currentEvent
+        let isRight = event?.type == .rightMouseUp
+            || (event?.type == .leftMouseDown && event?.modifierFlags.contains(.control) == true)
 
         if isRight {
             popup.close()
@@ -140,13 +139,19 @@ final class StatusItemController: NSObject {
         width.step(dt)
         if width.isSettled {
             width.settle()
-            statusItem.length = width.target
+            setStatusItemLength(width.target)
             link.invalidate()
             displayLink = nil
         } else {
             // Целые точки: дробная ширина размывает текст в трее
-            statusItem.length = width.value.rounded()
+            setStatusItemLength(width.value.rounded())
         }
+    }
+
+    private func setStatusItemLength(_ length: CGFloat) {
+        guard statusItem.length != length else { return }
+        statusItem.length = length
+        icon?.frame.size.width = length
     }
 }
 
@@ -186,9 +191,4 @@ struct SpringValue {
 final class TrayState: ObservableObject {
     /// Растёт на каждом левом клике по иконке. По нему иконка «нажимается», как лапка в paw
     @Published var clicks = 0
-}
-
-/// SwiftUI внутри кнопки трея, который пропускает клики к самой кнопке
-final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
