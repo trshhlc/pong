@@ -30,6 +30,12 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             // Тихий удар ракетки по мячу. Чтобы убрать звук на старте совсем, удали эту строку
             // play(serveTap)
 
+        case .countdownBeat:
+            Haptics.tap()
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) {
+                Haptics.tap()
+            }
+
         case .timerFinished:
             play(pop)
             notify("Time's up", "Timer finished")

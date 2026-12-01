@@ -18,6 +18,7 @@ import ServiceManagement
 final class StatusItemController: NSObject {
     private let model: TimerModel
     private let popup: PopupController
+    private let countdown = CountdownOverlay()
     private let tray = TrayState()
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
@@ -44,6 +45,7 @@ final class StatusItemController: NSObject {
             .combineLatest(model.$remaining, model.$isServing)
             .sink { [weak self] state, remaining, serving in
                 self?.updateWidth(active: state != .idle && !serving, remaining: remaining)
+                self?.updateCountdown(state: state, remaining: remaining)
             }
             .store(in: &cancellables)
     }
@@ -78,6 +80,7 @@ final class StatusItemController: NSObject {
     // MARK: - Клики
 
     @objc private func handleClick(_ sender: NSStatusBarButton) {
+        countdown.hide()
         let event = NSApp.currentEvent
         let isRight = event?.type == .rightMouseUp
             || (event?.type == .leftMouseDown && event?.modifierFlags.contains(.control) == true)
@@ -91,6 +94,21 @@ final class StatusItemController: NSObject {
         } else {
             tray.clicks += 1
             popup.toggle(from: sender)
+        }
+    }
+
+    func finishCountdown() {
+        countdown.finish()
+    }
+
+    private func updateCountdown(state: TimerModel.State, remaining: Int) {
+        // Ноль обрабатывается событием завершения отсчёта. Отмена таймера тоже выставляет 0.
+        if state == .running && remaining == 0 { return }
+        if state == .running, (1...3).contains(remaining), !popup.isOpen,
+           let button = statusItem.button {
+            countdown.show(remaining, below: button)
+        } else {
+            countdown.hide(keepZero: true)
         }
     }
 

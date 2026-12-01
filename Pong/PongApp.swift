@@ -30,7 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let popup = PopupController(model: model)
         statusItem = StatusItemController(model: model, popup: popup)
 
-        model.onEvent = { [weak alerts] event in alerts?.handle(event) }
+        model.onEvent = { [weak self, weak alerts] event in
+            if case .countdownBeat(0) = event { self?.statusItem?.finishCountdown() }
+            alerts?.handle(event)
+        }
         alerts.requestPermission()
 
         // После сна Mac сразу пересчитываем остаток, не дожидаясь следующего тика

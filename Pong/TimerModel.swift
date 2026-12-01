@@ -18,6 +18,7 @@ final class TimerModel: ObservableObject {
     enum Event {
         /// Ракетка ударила по мячу перед стартом. Только звук, без уведомления
         case serve
+        case countdownBeat(Int)
         case timerFinished
         case workFinished(cycle: Int, of: Int, restMinutes: Int)
         case restFinished(nextCycle: Int, of: Int, workMinutes: Int)
@@ -210,12 +211,17 @@ final class TimerModel: ObservableObject {
         let left = end.timeIntervalSinceNow
         if left <= 0 {
             remaining = 0
+            onEvent?(.countdownBeat(0))
             phaseFinished()
             return
         }
 
         let seconds = Int(left.rounded(.up))
-        if seconds != remaining { remaining = seconds }
+        if seconds != remaining {
+            let countsDown = seconds < remaining
+            remaining = seconds
+            if countsDown && seconds <= 3 { onEvent?(.countdownBeat(seconds)) }
+        }
 
         // Будим сразу после ближайшей смены целой секунды. В последнюю секунду
         // это и есть момент окончания, поэтому звук звучит ровно в ноль.

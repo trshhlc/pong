@@ -251,7 +251,10 @@ struct PopupActions {
 
 /// Панель без рамки, которая не активирует приложение, но принимает клавиши
 final class PopupPanel: NSPanel {
-    init(size: NSSize) {
+    private let acceptsKeyboard: Bool
+
+    init(size: NSSize, acceptsKeyboard: Bool = true) {
+        self.acceptsKeyboard = acceptsKeyboard
         super.init(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -269,6 +272,6 @@ final class PopupPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     }
 
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { acceptsKeyboard }
     override var canBecomeMain: Bool { false }
 }
