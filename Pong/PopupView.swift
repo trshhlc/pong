@@ -15,20 +15,20 @@ import SwiftUI
 struct PopupView: View {
     @ObservedObject var model: TimerModel
     @ObservedObject var presence: PopupPresence
-    let ruler: RulerController
     let actions: PopupActions
 
     var body: some View {
         ZStack {
             switch presence.page {
             case .timer:
-                TimerPage(model: model, ruler: ruler, actions: actions)
+                TimerPage(model: model, presence: presence, actions: actions)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             case .pomodoro:
-                PomodoroPage(model: model, settings: model.pomodoro, actions: actions)
+                PomodoroPage(model: model, settings: model.pomodoro, presence: presence, actions: actions)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .id(presence.presentation)
         .buttonStyle(PongButtonStyle())
         .frame(width: Metrics.popupSize.width, height: Metrics.popupSize.height)
         .clipShape(RoundedRectangle(cornerRadius: Metrics.popupCorner, style: .continuous))
@@ -43,13 +43,11 @@ struct PopupView: View {
 
 struct TimerPage: View {
     @ObservedObject var model: TimerModel
-    @ObservedObject var ruler: RulerController
+    let presence: PopupPresence
     let actions: PopupActions
 
-    /// Что показывают большие цифры: значение под пальцем, выбранное время или остаток
-    private var shownSeconds: Int {
-        if let value = ruler.liveValue { return value * model.rulerUnit.step }
-        return model.isActive ? model.remaining : model.selectedValue * model.unit.step
+    private var duration: Binding<Int> {
+        Binding(get: { model.editableDuration }, set: { model.setDuration($0) })
     }
 
     private var primaryTitle: String {
@@ -61,56 +59,38 @@ struct TimerPage: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            MinuteRuler(ruler: ruler, model: model)
+        DurationRuler(title: "Timer", duration: duration, style: .timer,
+                      readoutColor: model.state == .paused ? .secondary : .primary,
+                      onFocusChange: { presence.setFocus(.timer, active: $0) }) { time, ruler in
+            VStack(spacing: 0) {
+                ruler
 
-            HStack {
-                // Отменить можно сразу, даже пока мяч ещё улетает с ракетки
-                Button("cancel", action: actions.cancel)
-                    .disabled(!model.isActive)
-                Spacer()
-                Button("pomodoro", action: actions.openPomodoro)
-            }
-            .overlay {
-                // Минуты или секунды выбираются до старта, пока время не пошло
-                UnitSwitch(unit: model.rulerUnit) {
-                    Haptics.tick()
-                    withAnimation(Motion.snappy) {
-                        model.unit = model.unit == .minutes ? .seconds : .minutes
-                    }
+                HStack {
+                    // Отменить можно сразу, даже пока мяч ещё улетает с ракетки
+                    Button("cancel", action: actions.cancel)
+                        .disabled(!model.isActive)
+                    Spacer()
+                    Button("pomodoro", action: actions.openPomodoro)
                 }
-                .disabled(model.isActive || model.isServing)
-            }
-            .padding(.top, 10)
+                .padding(.top, 10)
 
-            Spacer(minLength: 0)
-
-            HStack(alignment: .lastTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if model.mode == .pomodoro && model.isActive {
-                        CycleDots(total: model.pomodoro.cycles, cycle: model.cycle, phase: model.phase)
-                            .transition(.opacity)
-                    }
-                    status
-                    Button(primaryTitle, action: actions.primary)
-                }
                 Spacer(minLength: 0)
-                bigTime
-            }
-        }
-        .padding(Metrics.popupPadding)
-    }
 
-    /// Крупные тонкие цифры. После часа шрифт поменьше, чтобы влезли часы
-    private var bigTime: some View {
-        Text(TimeFormat.clock(shownSeconds))
-            .font(.system(size: shownSeconds >= 3600 ? 44 : 54, weight: .light, design: .rounded))
-            .monospacedDigit()
-            .foregroundStyle(model.state == .paused ? Color.secondary : Color.primary)
-            .contentTransition(.numericText(value: Double(shownSeconds)))
-            .animation(Motion.snappy, value: shownSeconds)
-            .lineLimit(1)
-            .fixedSize()
+                HStack(alignment: .lastTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if model.mode == .pomodoro && model.isActive {
+                            CycleDots(total: model.pomodoro.cycles, cycle: model.cycle, phase: model.phase)
+                                .transition(.opacity)
+                        }
+                        status
+                        Button(primaryTitle, action: actions.primary)
+                    }
+                    Spacer()
+                    time
+                }
+            }
+            .padding(Metrics.popupPadding)
+        }
     }
 
     /// Фаза и во сколько закончится. Пока таймер стоит, пересчитывается раз в минуту
@@ -129,27 +109,11 @@ struct TimerPage: View {
 
         let end = model.isActive
             ? (model.endDate ?? now)
-            : now.addingTimeInterval(TimeInterval(shownSeconds))
+            : now.addingTimeInterval(TimeInterval(model.editableDuration))
         let until = "ends at \(end.formatted(date: .omitted, time: .shortened))"
 
         guard model.mode == .pomodoro && model.isActive else { return until }
         return (model.phase == .work ? "work · " : "break · ") + until
-    }
-}
-
-/// Цена деления линейки: минуты или секунды. Выбранное слово ярче, клик переключает
-struct UnitSwitch: View {
-    let unit: TimerModel.RulerUnit
-    let toggle: @MainActor () -> Void
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 8) {
-                Text("min").opacity(unit == .minutes ? 1 : 0.35)
-                Text("sec").opacity(unit == .seconds ? 1 : 0.35)
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: unit)
     }
 }
 
@@ -181,6 +145,7 @@ struct CycleDots: View {
 struct PomodoroPage: View {
     @ObservedObject var model: TimerModel
     @ObservedObject var settings: PomodoroSettings
+    let presence: PopupPresence
     let actions: PopupActions
 
     private var startTitle: String {
@@ -200,27 +165,43 @@ struct PomodoroPage: View {
 
             Spacer(minLength: 0)
 
-            VStack(spacing: 2) {
-                SettingRow(title: "cycles", value: $settings.cycles, range: PomodoroSettings.cyclesRange, unit: nil)
+            VStack(spacing: 3) {
+                SettingRow(title: "cycles", value: $settings.cycles, range: PomodoroSettings.cyclesRange)
                 Divider()
-                SettingRow(title: "work", value: $settings.workMinutes, range: PomodoroSettings.workRange, unit: "min")
+                phaseRuler("work", duration: $settings.workSeconds, range: PomodoroSettings.workRange, editor: .work)
                 Divider()
-                SettingRow(title: "break", value: $settings.restMinutes, range: PomodoroSettings.restRange, unit: "min")
+                phaseRuler("break", duration: $settings.restSeconds, range: PomodoroSettings.restRange, editor: .rest)
             }
 
             Spacer(minLength: 0)
 
             HStack(alignment: .firstTextBaseline) {
-                Text("total \(TimeFormat.duration(minutes: settings.totalMinutes))")
+                Text("total \(TimeFormat.duration(seconds: settings.totalSeconds))")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
-                    .contentTransition(.numericText(value: Double(settings.totalMinutes)))
-                    .animation(Motion.snappy, value: settings.totalMinutes)
+                    .contentTransition(.numericText(value: Double(settings.totalSeconds)))
+                    .animation(Motion.snappy, value: settings.totalSeconds)
                 Spacer()
                 Button(startTitle, action: actions.startPomodoro)
             }
         }
         .padding(Metrics.popupPadding)
+    }
+
+    private func phaseRuler(_ title: String, duration: Binding<Int>, range: ClosedRange<Int>,
+                            editor: PopupPresence.DurationEditor) -> some View {
+        DurationRuler(title: title, duration: duration, style: .compact, range: range,
+                      onFocusChange: { presence.setFocus(editor, active: $0) }) { time, ruler in
+            VStack(spacing: 0) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title)
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                    Spacer()
+                    time
+                }
+                ruler
+            }
+        }
     }
 }
 
@@ -229,7 +210,6 @@ struct SettingRow: View {
     let title: String
     @Binding var value: Int
     let range: ClosedRange<Int>
-    let unit: String?
 
     var body: some View {
         HStack(spacing: 6) {
@@ -237,18 +217,11 @@ struct SettingRow: View {
                 .font(.system(size: 14, weight: .medium, design: .rounded))
             Spacer()
             stepButton("minus", delta: -1)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text("\(value)")
-                    .font(.system(size: 17, weight: .light, design: .rounded))
-                    .monospacedDigit()
-                    .contentTransition(.numericText(value: Double(value)))
-                if let unit {
-                    Text(unit)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 58)
+            Text("\(value)")
+                .font(.system(size: 17, weight: .light, design: .rounded))
+                .monospacedDigit()
+                .contentTransition(.numericText(value: Double(value)))
+                .frame(width: 58)
             stepButton("plus", delta: 1)
         }
         .frame(height: 30)

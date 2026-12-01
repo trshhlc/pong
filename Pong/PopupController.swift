@@ -16,14 +16,12 @@ import SwiftUI
 final class PopupController: NSObject {
     let presence = PopupPresence()
     private let model: TimerModel
-    private let ruler: RulerController
     private let panel: PopupPanel
     private weak var anchor: NSStatusBarButton?
     private var monitors: [Any] = []
     private(set) var isOpen = false
     init(model: TimerModel) {
         self.model = model
-        ruler = RulerController(model: model)
         panel = PopupPanel(size: Metrics.popupSize)
         super.init()
 
@@ -34,7 +32,7 @@ final class PopupController: NSObject {
             back: { [weak self] in self?.showPage(.timer) },
             startPomodoro: { [weak self] in self?.startPomodoro() }
         )
-        let root = PopupView(model: model, presence: presence, ruler: ruler, actions: actions)
+        let root = PopupView(model: model, presence: presence, actions: actions)
 
         // Размытый фон как у системных поповеров, углы скругляет маска.
         // Тень окна macOS строит по прозрачности, поэтому она тоже скруглённая
@@ -62,7 +60,7 @@ final class PopupController: NSObject {
         guard !isOpen else { return }
         isOpen = true
         anchor = button
-        presence.page = .timer
+        presence.beginPresentation()
 
         // Окно выезжает на 6 точек сверху вниз и проявляется
         let frame = targetFrame(below: button)
@@ -160,7 +158,7 @@ final class PopupController: NSObject {
             monitors.append(global)
         }
 
-        if let local = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel], handler: { [weak self] event in
+        if let local = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown], handler: { [weak self] event in
             let consumed = MainActor.assumeIsolated { self?.handleLocal(event) ?? false }
             return consumed ? nil : event
         }) {
@@ -179,11 +177,6 @@ final class PopupController: NSObject {
         case .leftMouseDown, .rightMouseDown:
             dismissOnOutsidePress(event)
             return false
-
-        case .scrollWheel:
-            guard event.window === panel, presence.page == .timer else { return false }
-            ruler.scroll(event)
-            return true
 
         case .keyDown:
             guard event.window === panel else { return false }
@@ -210,16 +203,18 @@ final class PopupController: NSObject {
 
     private func handleKey(_ event: NSEvent) -> Bool {
         let escape: UInt16 = 53, space: UInt16 = 49, enter: UInt16 = 36, keypadEnter: UInt16 = 76
-        let left: UInt16 = 123, right: UInt16 = 124
+        let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
         let key = event.keyCode
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        if presence.hasDurationFocus && key != space { return false }
 
         switch presence.page {
         case .timer:
             switch key {
             case escape: close()
             case space, enter, keypadEnter: primaryAction()
-            case left: ruler.step(by: -1)
-            case right: ruler.step(by: 1)
+            case left, down: stepTimer(by: -1)
+            case right, up: stepTimer(by: 1)
             default: return false
             }
         case .pomodoro:
@@ -231,13 +226,43 @@ final class PopupController: NSObject {
         }
         return true
     }
+
+    private func stepTimer(by direction: Int) {
+        let time = model.editableDuration
+        let step = time < 60 ? 1 : 60
+        let next = (time + direction * step).clamped(to: TimerModel.durationRange)
+        guard time != next else { return }
+        Haptics.tick()
+        withAnimation(Motion.snappy) { model.setDuration(next) }
+    }
 }
 
 /// Какая страница открыта в окне
 @MainActor
 final class PopupPresence: ObservableObject {
     enum Page { case timer, pomodoro }
+    enum DurationEditor { case timer, work, rest }
     @Published var page: Page = .timer
+    @Published private(set) var presentation = 0
+    private var focusedEditors: Set<DurationEditor> = []
+
+    var hasDurationFocus: Bool {
+        switch page {
+        case .timer: focusedEditors.contains(.timer)
+        case .pomodoro: focusedEditors.contains(.work) || focusedEditors.contains(.rest)
+        }
+    }
+
+    func setFocus(_ editor: DurationEditor, active: Bool) {
+        if active { focusedEditors.insert(editor) }
+        else { focusedEditors.remove(editor) }
+    }
+
+    func beginPresentation() {
+        focusedEditors.removeAll()
+        page = .timer
+        presentation += 1
+    }
 }
 
 /// Кнопки окна зовут контроллер через эти замыкания

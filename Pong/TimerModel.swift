@@ -20,21 +20,12 @@ final class TimerModel: ObservableObject {
         case serve
         case countdownBeat(Int)
         case timerFinished
-        case workFinished(cycle: Int, of: Int, restMinutes: Int)
-        case restFinished(nextCycle: Int, of: Int, workMinutes: Int)
+        case workFinished(cycle: Int, of: Int, restSeconds: Int)
+        case restFinished(nextCycle: Int, of: Int, workSeconds: Int)
         case pomodoroFinished(cycles: Int)
     }
 
-    /// В чём выставляется обычный таймер: в минутах или в секундах
-    enum RulerUnit: String {
-        case minutes, seconds
-
-        /// Сколько секунд в одном делении линейки
-        var step: Int { self == .minutes ? 60 : 1 }
-    }
-
-    /// Деления линейки. Одинаковые для минут и секунд, меняется только цена деления
-    nonisolated static let rulerRange = 1...120
+    nonisolated static let durationRange = 1...7_200
 
     @Published private(set) var state: State = .idle {
         didSet { updateActivity() }
@@ -53,17 +44,8 @@ final class TimerModel: ObservableObject {
     /// Растёт на каждой подаче. По нему мяч в трее улетает с ракетки
     @Published private(set) var serveCount = 0
 
-    /// Минуты на линейке для обычного таймера
-    @Published var selectedMinutes: Int {
-        didSet { UserDefaults.standard.set(selectedMinutes, forKey: Self.minutesKey) }
-    }
-    /// Секунды на линейке, когда таймер выставляют в секундах
-    @Published var selectedSeconds: Int {
-        didSet { UserDefaults.standard.set(selectedSeconds, forKey: Self.secondsKey) }
-    }
-    /// В чём сейчас выставляется таймер. По умолчанию минуты
-    @Published var unit: RulerUnit {
-        didSet { UserDefaults.standard.set(unit.rawValue, forKey: Self.unitKey) }
+    @Published private(set) var selectedDuration: Int {
+        didSet { UserDefaults.standard.set(selectedDuration, forKey: Self.durationKey) }
     }
 
     let pomodoro = PomodoroSettings()
@@ -73,42 +55,29 @@ final class TimerModel: ObservableObject {
     private(set) var endDate: Date?
     private var ticker: Timer?
     private var serveTask: Task<Void, Never>?
-    private static let minutesKey = "timer.minutes"
-    private static let secondsKey = "timer.seconds"
-    private static let unitKey = "timer.unit"
+    private static let durationKey = "timer.durationSeconds"
     /// Сколько трей показывает подачу: мяч в ServeIcon улетает вдаль за 0.28 с,
     /// и сразу за этим квадрат растягивается в капсулу
     private static let serveDuration: Duration = .milliseconds(300)
 
     init() {
         let defaults = UserDefaults.standard
-        let minutes = defaults.integer(forKey: Self.minutesKey)
-        let seconds = defaults.integer(forKey: Self.secondsKey)
-        selectedMinutes = Self.rulerRange.contains(minutes) ? minutes : 25
-        selectedSeconds = Self.rulerRange.contains(seconds) ? seconds : 30
-        unit = RulerUnit(rawValue: defaults.string(forKey: Self.unitKey) ?? "") ?? .minutes
+        let saved = defaults.integer(forKey: Self.durationKey)
+        if Self.durationRange.contains(saved) {
+            selectedDuration = saved
+        } else if defaults.string(forKey: "timer.unit") == "seconds" {
+            let seconds = defaults.integer(forKey: "timer.seconds")
+            selectedDuration = (1...120).contains(seconds) ? seconds : 30
+        } else {
+            let minutes = defaults.integer(forKey: "timer.minutes")
+            selectedDuration = ((1...120).contains(minutes) ? minutes : 25) * 60
+        }
+        defaults.set(selectedDuration, forKey: Self.durationKey)
     }
 
     var isActive: Bool { state != .idle }
 
-    /// В чём сейчас линейка. Последнюю минуту любого таймера она идёт по секундам,
-    /// идущее помодоро в остальное время — в минутах, а до старта и после конца — как выбрано.
-    /// Сам выбор (unit) при этом не меняется, поэтому после конца линейка сама вернётся
-    var rulerUnit: RulerUnit {
-        guard isActive else { return unit }
-        if remaining < 60 { return .seconds }
-        return mode == .pomodoro ? .minutes : unit
-    }
-
-    /// Выбранное значение обычного таймера, в делениях линейки
-    var selectedValue: Int {
-        unit == .minutes ? selectedMinutes : selectedSeconds
-    }
-
-    /// Значение под указателем линейки: выбранное или остаток идущего таймера
-    var rulerValue: Double {
-        isActive ? Double(remaining) / Double(rulerUnit.step) : Double(selectedValue)
-    }
+    var editableDuration: Int { isActive ? remaining : selectedDuration }
 
     // MARK: - Управление
 
@@ -134,7 +103,7 @@ final class TimerModel: ObservableObject {
         self.mode = mode
         phase = .work
         cycle = 1
-        let seconds = mode == .timer ? selectedValue * unit.step : pomodoro.workMinutes * 60
+        let seconds = mode == .timer ? selectedDuration : pomodoro.workSeconds
         begin(seconds: seconds)
 
         serveTask = Task { [weak self] in
@@ -176,15 +145,15 @@ final class TimerModel: ObservableObject {
     }
 
     /// Значение с линейки: до старта это длина таймера, во время работы — новый остаток фазы
-    func setRulerValue(_ value: Int) {
-        let value = value.clamped(to: Self.rulerRange)
+    func setDuration(_ value: Int) {
+        let value = value.clamped(to: Self.durationRange)
         switch state {
         case .idle:
-            if unit == .minutes { selectedMinutes = value } else { selectedSeconds = value }
+            selectedDuration = value
         case .running:
-            begin(seconds: value * rulerUnit.step)
+            begin(seconds: value)
         case .paused:
-            remaining = value * rulerUnit.step
+            remaining = value
         }
     }
 
@@ -275,15 +244,15 @@ final class TimerModel: ObservableObject {
                 onEvent?(.pomodoroFinished(cycles: total))
             } else {
                 phase = .rest
-                begin(seconds: pomodoro.restMinutes * 60)
-                onEvent?(.workFinished(cycle: cycle, of: total, restMinutes: pomodoro.restMinutes))
+                begin(seconds: pomodoro.restSeconds)
+                onEvent?(.workFinished(cycle: cycle, of: total, restSeconds: pomodoro.restSeconds))
             }
 
         case (.pomodoro, .rest):
             cycle += 1
             phase = .work
-            begin(seconds: pomodoro.workMinutes * 60)
-            onEvent?(.restFinished(nextCycle: cycle, of: pomodoro.cycles, workMinutes: pomodoro.workMinutes))
+            begin(seconds: pomodoro.workSeconds)
+            onEvent?(.restFinished(nextCycle: cycle, of: pomodoro.cycles, workSeconds: pomodoro.workSeconds))
         }
     }
 }
@@ -293,28 +262,28 @@ final class TimerModel: ObservableObject {
 @MainActor
 final class PomodoroSettings: ObservableObject {
     static let cyclesRange = 1...12
-    static let workRange = 1...120
-    static let restRange = 1...60
+    static let workRange = 1...7_200
+    static let restRange = 1...3_600
 
     @Published var cycles: Int { didSet { save(cycles, Keys.cycles) } }
-    @Published var workMinutes: Int { didSet { save(workMinutes, Keys.work) } }
-    @Published var restMinutes: Int { didSet { save(restMinutes, Keys.rest) } }
+    @Published var workSeconds: Int { didSet { save(workSeconds, Keys.work) } }
+    @Published var restSeconds: Int { didSet { save(restSeconds, Keys.rest) } }
 
     private enum Keys {
         static let cycles = "pomodoro.cycles"
-        static let work = "pomodoro.work"
-        static let rest = "pomodoro.rest"
+        static let work = "pomodoro.workSeconds"
+        static let rest = "pomodoro.restSeconds"
     }
 
     init() {
         cycles = Self.load(Keys.cycles, default: 4, range: Self.cyclesRange)
-        workMinutes = Self.load(Keys.work, default: 25, range: Self.workRange)
-        restMinutes = Self.load(Keys.rest, default: 5, range: Self.restRange)
+        workSeconds = Self.loadDuration(Keys.work, legacy: "pomodoro.work", minutes: 25, range: Self.workRange)
+        restSeconds = Self.loadDuration(Keys.rest, legacy: "pomodoro.rest", minutes: 5, range: Self.restRange)
     }
 
     /// Весь подход целиком: работа × циклы и отдых между ними
-    var totalMinutes: Int {
-        cycles * workMinutes + (cycles - 1) * restMinutes
+    var totalSeconds: Int {
+        cycles * workSeconds + (cycles - 1) * restSeconds
     }
 
     private func save(_ value: Int, _ key: String) {
@@ -324,6 +293,14 @@ final class PomodoroSettings: ObservableObject {
     private static func load(_ key: String, default value: Int, range: ClosedRange<Int>) -> Int {
         let saved = UserDefaults.standard.integer(forKey: key)
         return range.contains(saved) ? saved : value
+    }
+
+    private static func loadDuration(_ key: String, legacy: String, minutes: Int, range: ClosedRange<Int>) -> Int {
+        let legacyRange = 1...(range.upperBound / 60)
+        let migrated = load(legacy, default: minutes, range: legacyRange) * 60
+        let seconds = load(key, default: migrated, range: range)
+        UserDefaults.standard.set(seconds, forKey: key)
+        return seconds
     }
 }
 
@@ -338,14 +315,10 @@ enum TimeFormat {
             : String(format: "%d:%02d", m, sec)
     }
 
-    /// «1 h 55 min», «40 min»
-    static func duration(minutes: Int) -> String {
-        let h = minutes / 60, m = minutes % 60
-        switch (h, m) {
-        case (0, _): return "\(m) min"
-        case (_, 0): return "\(h) h"
-        default: return "\(h) h \(m) min"
-        }
+    /// «1 h 55 min», «40 min 30 s»
+    static func duration(seconds: Int) -> String {
+        let parts = [(seconds / 3_600, "h"), (seconds / 60 % 60, "min"), (seconds % 60, "s")]
+        return parts.filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: " ")
     }
 }
 

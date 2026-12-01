@@ -13,7 +13,8 @@ import AppKit
 enum Theme {
     /// Красный мяч, #FF282D — снят с мяча на иконке приложения.
     /// Единственный цвет в ассетах, меняется в Xcode: Assets.xcassets → accent
-    static let accent = Color("accent")
+    static let accent = NSColor(named: NSColor.Name("accent"), bundle: .main)
+        .map(Color.init(nsColor:)) ?? Color(red: 1, green: 40.0 / 255, blue: 45.0 / 255)
     /// Тёмный текст поверх красного
     static let ink = Color(red: 0.11, green: 0.10, blue: 0.09)
 }
@@ -46,15 +47,7 @@ enum Metrics {
     static let popupCorner: CGFloat = 16
     static let popupPadding: CGFloat = 16
 
-    /// Расстояние между минутами на линейке
-    static let tickSpacing: CGFloat = 9
     static let rulerHeight: CGFloat = 44
-    static var rulerWidth: CGFloat { popupSize.width - popupPadding * 2 }
-    /// Поле слева от нулевой отметки, чтобы её не обрезало
-    static let rulerLead: CGFloat = 24
-    static var rulerStripWidth: CGFloat {
-        rulerLead * 2 + CGFloat(TimerModel.rulerRange.upperBound) * tickSpacing
-    }
 
     /// Ширина капсулы под текст времени. Цифры моноширинные,
     /// поэтому меряем шаблон из нулей: ширина меняется только когда меняется число знаков

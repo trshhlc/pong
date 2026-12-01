@@ -23,8 +23,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var alerts: Alerts?
     private var popup: PopupController?
     private var statusItem: StatusItemController?
+#if DEBUG
+    private var rulerLabWindow: NSWindow?
+#endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+#if DEBUG
+        if CommandLine.arguments.contains("--ruler-lab") {
+            NSApp.setActivationPolicy(.regular)
+            let window = NSWindow(contentViewController: NSHostingController(rootView: RulerLab()))
+            window.title = "Pong · Ruler Lab"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            rulerLabWindow = window
+            return
+        }
+#endif
         let model = TimerModel()
         let alerts = Alerts()
         let popup = PopupController(model: model)
@@ -47,4 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.alerts = alerts
         self.popup = popup
     }
+
+#if DEBUG
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        rulerLabWindow != nil
+    }
+#endif
 }

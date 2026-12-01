@@ -42,11 +42,11 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
 
         case let .workFinished(cycle, total, rest):
             play(ping)
-            notify("Break · \(TimeFormat.duration(minutes: rest))", "Cycle \(cycle) of \(total) done")
+            notify("Break · \(TimeFormat.duration(seconds: rest))", "Cycle \(cycle) of \(total) done")
 
         case let .restFinished(next, total, work):
             play(pop)
-            notify("Back to work", "Cycle \(next) of \(total) · \(TimeFormat.duration(minutes: work))")
+            notify("Back to work", "Cycle \(next) of \(total) · \(TimeFormat.duration(seconds: work))")
 
         case let .pomodoroFinished(cycles):
             play(pop)
