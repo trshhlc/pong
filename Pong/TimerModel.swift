@@ -105,6 +105,7 @@ final class TimerModel: ObservableObject {
         cycle = 1
         let seconds = mode == .timer ? selectedDuration : pomodoro.workSeconds
         begin(seconds: seconds)
+        if seconds <= 3 { onEvent?(.countdownBeat(seconds)) }
 
         serveTask = Task { [weak self] in
             try? await Task.sleep(for: Self.serveDuration)

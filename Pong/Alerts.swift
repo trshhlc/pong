@@ -30,7 +30,8 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             // Тихий удар ракетки по мячу. Чтобы убрать звук на старте совсем, удали эту строку
             // play(serveTap)
 
-        case .countdownBeat:
+        case let .countdownBeat(seconds):
+            if seconds > 0 { play(countdownTick) }
             Haptics.tap()
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) {
                 Haptics.tap()
@@ -58,6 +59,12 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     /// Загружены заранее, чтобы в конце фазы не читать файл с диска
     private let ping = NSSound(named: NSSound.Name("Ping"))
     private let pop = NSSound(named: NSSound.Name("Pop"))
+    private let countdownTick: NSSound? = {
+        guard let url = Bundle.main.url(forResource: "CountdownTick", withExtension: "wav"),
+              let sound = NSSound(contentsOf: url, byReference: false) else { return nil }
+        sound.volume = 0.5
+        return sound
+    }()
 
     /// Удар на подаче: Pop отдельной копией и на 20% громкости.
     /// Копия нужна, чтобы тише стал только этот звук, а не Pop в конце таймера

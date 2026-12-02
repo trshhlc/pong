@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 @MainActor
 final class CountdownOverlay {
@@ -6,6 +7,9 @@ final class CountdownOverlay {
     private let label = NSTextField(labelWithString: TimeFormat.clock(0))
     private var panel: PopupPanel?
     private var finishTask: Task<Void, Never>?
+    private var restingFrame = NSRect.zero
+    private var isShowing = false
+    private var transition = 0
 
     func show(_ seconds: Int, below button: NSStatusBarButton) {
         guard let window = button.window else { return }
@@ -15,19 +19,23 @@ final class CountdownOverlay {
         finishTask = nil
         label.stringValue = TimeFormat.clock(seconds)
 
+        guard !isShowing else { return }
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        var x = anchor.midX - size.width / 2
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            x = min(max(x, visible.minX + 6), visible.maxX - size.width - 6)
+        }
+        restingFrame = NSRect(origin: NSPoint(x: x, y: anchor.minY - size.height - 6), size: size)
         if !panel.isVisible {
-            let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
-            var x = anchor.midX - size.width / 2
-            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
-                x = min(max(x, visible.minX + 6), visible.maxX - size.width - 6)
-            }
-            panel.setFrameOrigin(NSPoint(x: x, y: anchor.minY - size.height - 6))
+            panel.setFrame(restingFrame.offsetBy(dx: 0, dy: 5), display: false)
+            panel.alphaValue = 0
             panel.orderFrontRegardless()
         }
+        animate(panel, showing: true)
     }
 
     func finish() {
-        guard panel?.isVisible == true else { return }
+        guard isShowing else { return }
         label.stringValue = TimeFormat.clock(0)
         finishTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(550))
@@ -40,7 +48,25 @@ final class CountdownOverlay {
         if keepZero && finishTask != nil { return }
         finishTask?.cancel()
         finishTask = nil
-        panel?.orderOut(nil)
+        if isShowing, let panel { animate(panel, showing: false) }
+    }
+
+    private func animate(_ panel: PopupPanel, showing: Bool) {
+        isShowing = showing
+        transition += 1
+        let current = transition
+        let destination = showing ? restingFrame : restingFrame.offsetBy(dx: 0, dy: 5)
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = showing ? 0.27 : 0.23
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().setFrame(destination, display: true)
+            panel.animator().alphaValue = showing ? 1 : 0
+        }, completionHandler: { [weak self, weak panel] in
+            MainActor.assumeIsolated {
+                // Прежнее скрытие не должно закрыть окно, которое уже показали снова.
+                if !showing, self?.transition == current { panel?.orderOut(nil) }
+            }
+        })
     }
 
     private func makePanel() -> PopupPanel {
