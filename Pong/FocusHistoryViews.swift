@@ -165,14 +165,8 @@ struct FocusHistoryList: View {
 
     var body: some View {
         let calendar = Calendar.current
-        let rows = history.runs.flatMap { run in
-            Dictionary(grouping: run.phases) { calendar.startOfDay(for: $0.startedAt) }.values.compactMap { phases -> FocusRun? in
-                guard let first = phases.first else { return nil }
-                return FocusRun(id: run.id, startedAt: first.startedAt, phases: phases)
-            }
-        }
-        let grouped = Dictionary(grouping: rows) { calendar.startOfDay(for: $0.startedAt) }
         let phases = history.runs.flatMap(\.phases)
+        let grouped = Dictionary(grouping: phases) { calendar.startOfDay(for: $0.startedAt) }
         let maximum = max(1, phases.filter { $0.flowReference == nil }.map(\.seconds).max()
                           ?? phases.compactMap(\.flowReference).max() ?? 1)
         VStack(alignment: .leading, spacing: 16) {
@@ -189,9 +183,7 @@ struct FocusHistoryList: View {
                                 Text(title(for: day, calendar: calendar))
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.secondary)
-                                ForEach((grouped[day] ?? []).sorted { $0.startedAt > $1.startedAt }) { run in
-                                    runRow(run, maximum: maximum)
-                                }
+                                dayRow((grouped[day] ?? []).sorted { $0.startedAt < $1.startedAt }, maximum: maximum)
                             }
                         }
                     }
@@ -200,28 +192,22 @@ struct FocusHistoryList: View {
         }
     }
 
-    private func runRow(_ run: FocusRun, maximum: Int) -> some View {
-        HStack {
-            Text(run.startedAt.formatted(date: .omitted, time: .shortened).lowercased())
-                .font(.system(size: 13, weight: .medium))
-                .monospacedDigit()
-            Spacer(minLength: 12)
-            ScrollView(.horizontal) {
-                HStack(alignment: .bottom, spacing: 5) {
-                    ForEach(run.phases) { phase in
-                        FocusPhaseButton(history: history, phase: phase,
-                                         barHeight: historyChartHeight * CGFloat(min(phase.seconds, maximum)) / CGFloat(maximum))
-                    }
+    private func dayRow(_ phases: [FocusPhase], maximum: Int) -> some View {
+        ScrollView(.horizontal) {
+            HStack(alignment: .bottom, spacing: 5) {
+                ForEach(phases) { phase in
+                    FocusPhaseButton(history: history, phase: phase,
+                                     barHeight: historyChartHeight * CGFloat(min(phase.seconds, maximum)) / CGFloat(maximum))
                 }
-                .background(alignment: .bottom) {
-                    Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .defaultScrollAnchor(.trailing)
-            .scrollIndicators(.hidden)
-            .frame(height: historyChartHeight)
+            .background(alignment: .bottom) {
+                Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .defaultScrollAnchor(.trailing)
+        .scrollIndicators(.hidden)
+        .frame(height: historyChartHeight)
         .padding(.horizontal, 12)
         .frame(height: 68)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
