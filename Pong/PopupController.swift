@@ -30,7 +30,11 @@ final class PopupController: NSObject {
             cancel: { [weak self] in self?.cancelAction() },
             openPomodoro: { [weak self] in self?.showPage(.pomodoro) },
             back: { [weak self] in self?.showPage(.timer) },
-            startPomodoro: { [weak self] in self?.startPomodoro() }
+            startPomodoro: { [weak self] in self?.startPomodoro() },
+            history: { [weak self] in self?.showPage(.history) },
+            cycle: { [weak self] in self?.showPage(.cycle($0)) },
+            categories: { [weak self] in self?.showPage(.categories) },
+            backFromFocusPage: { [weak self] in self?.backFromFocusPage() }
         )
         let root = PopupView(model: model, presence: presence, actions: actions)
 
@@ -56,14 +60,18 @@ final class PopupController: NSObject {
         isOpen ? close() : show(from: button)
     }
 
-    func show(from button: NSStatusBarButton) {
+    private func backFromFocusPage() {
+        showPage(presence.page == .history ? .pomodoro : .timer)
+    }
+
+    private func show(from button: NSStatusBarButton) {
         guard !isOpen else { return }
         isOpen = true
         anchor = button
-        presence.beginPresentation()
+        let frame = targetFrame(below: button)
+        presence.beginPresentation(size: frame.size)
 
         // Окно выезжает на 6 точек сверху вниз и проявляется
-        let frame = targetFrame(below: button)
         panel.setFrame(frame.offsetBy(dx: 0, dy: 6), display: false)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
@@ -83,6 +91,7 @@ final class PopupController: NSObject {
     func close() {
         guard isOpen else { return }
         isOpen = false
+        presence.isVisible = false
         removeMonitors()
         anchor?.highlight(false)
 
@@ -101,16 +110,19 @@ final class PopupController: NSObject {
 
     /// Под кнопкой по центру, но не за краем экрана
     private func targetFrame(below button: NSStatusBarButton) -> NSRect {
-        let size = Metrics.popupSize
+        var size = Metrics.popupSize
         guard let window = button.window else { return NSRect(origin: .zero, size: size) }
 
         let anchorRect = window.convertToScreen(button.convert(button.bounds, to: nil))
-        var x = anchorRect.midX - size.width / 2
+        let top = anchorRect.minY - 6
         if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
-            x = min(max(x, visible.minX + 6), visible.maxX - size.width - 6)
+            size.width = min(size.width, max(1, visible.width - 12))
+            size.height = min(size.height, max(1, top - visible.minY - 6))
+            let x = min(max(anchorRect.midX - size.width / 2, visible.minX + 6), visible.maxX - size.width - 6)
+            return NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
         }
-        let y = anchorRect.minY - 6 - size.height
-        return NSRect(x: x, y: y, width: size.width, height: size.height)
+        return NSRect(x: anchorRect.midX - size.width / 2, y: top - size.height,
+                      width: size.width, height: size.height)
     }
 
     // MARK: - Действия
@@ -141,7 +153,12 @@ final class PopupController: NSObject {
     }
 
     private func showPage(_ page: PopupPresence.Page) {
-        withAnimation(Motion.spring) { presence.page = page }
+        guard presence.page != page, isOpen else { return }
+        if presence.page == .categories { panel.makeFirstResponder(nil) }
+        withAnimation(Motion.spring) {
+            presence.focusTimerMinutes = page == .timer
+            presence.page = page
+        }
     }
 
     // MARK: - События
@@ -188,7 +205,11 @@ final class PopupController: NSObject {
     }
 
     private func dismissOnOutsidePress(_ event: NSEvent) {
-        guard event.window !== panel else { return }
+        var window = event.window
+        while let candidate = window {
+            if candidate === panel { return }
+            window = candidate.parent
+        }
         if let eventWindow = event.window, eventWindow === anchor?.window { return }
 
         let location = event.window?.convertPoint(toScreen: event.locationInWindow)
@@ -223,6 +244,9 @@ final class PopupController: NSObject {
             case space, enter, keypadEnter: startPomodoro()
             default: return false
             }
+        case .history, .categories, .cycle:
+            guard key == escape else { return false }
+            backFromFocusPage()
         }
         return true
     }
@@ -240,9 +264,16 @@ final class PopupController: NSObject {
 /// Какая страница открыта в окне
 @MainActor
 final class PopupPresence: ObservableObject {
-    enum Page { case timer, pomodoro }
+    enum Page: Equatable {
+        case timer, pomodoro, history, categories
+        case cycle(UUID)
+
+    }
     enum DurationEditor { case timer, work, rest }
+    @Published var isVisible = false
     @Published var page: Page = .timer
+    @Published var focusTimerMinutes = false
+    @Published var contentSize = Metrics.popupSize
     @Published private(set) var presentation = 0
     private var focusedEditors: Set<DurationEditor> = []
 
@@ -250,6 +281,7 @@ final class PopupPresence: ObservableObject {
         switch page {
         case .timer: focusedEditors.contains(.timer)
         case .pomodoro: focusedEditors.contains(.work) || focusedEditors.contains(.rest)
+        case .history, .categories, .cycle: false
         }
     }
 
@@ -258,9 +290,12 @@ final class PopupPresence: ObservableObject {
         else { focusedEditors.remove(editor) }
     }
 
-    func beginPresentation() {
+    func beginPresentation(size: NSSize) {
+        isVisible = true
         focusedEditors.removeAll()
+        focusTimerMinutes = false
         page = .timer
+        contentSize = size
         presentation += 1
     }
 }
@@ -272,6 +307,10 @@ struct PopupActions {
     var openPomodoro: @MainActor () -> Void
     var back: @MainActor () -> Void
     var startPomodoro: @MainActor () -> Void
+    var history: @MainActor () -> Void
+    var cycle: @MainActor (UUID) -> Void
+    var categories: @MainActor () -> Void
+    var backFromFocusPage: @MainActor () -> Void
 }
 
 /// Панель без рамки, которая не активирует приложение, но принимает клавиши

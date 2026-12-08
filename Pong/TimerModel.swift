@@ -20,8 +20,8 @@ final class TimerModel: ObservableObject {
         case serve
         case countdownBeat(Int)
         case timerFinished
-        case workFinished(cycle: Int, of: Int, restSeconds: Int)
-        case restFinished(nextCycle: Int, of: Int, workSeconds: Int)
+        case workFinished(cycle: Int, of: Int?, restSeconds: Int)
+        case restFinished(nextCycle: Int, of: Int?, workSeconds: Int)
         case pomodoroFinished(cycles: Int)
     }
 
@@ -49,7 +49,23 @@ final class TimerModel: ObservableObject {
     }
 
     let pomodoro = PomodoroSettings()
+    let history: FocusHistory
     var onEvent: ((Event) -> Void)?
+    @Published private(set) var isFlow = false
+    private(set) var cycleLimit: Int?
+    private var restStarted: Date?
+    private var restPaused: Date?
+    private var savedPhaseID: UUID?
+    private var workReference = 0
+    var canExtend: Bool {
+        guard isActive, mode == .pomodoro, !isFlow else { return false }
+        guard isOnBreak else { return true }
+        guard let id = savedPhaseID, let phase = history.phase(id) else { return false }
+        return phase.flowReference == nil
+    }
+
+    private var workClock: WorkClock?
+    private var focusRun: (id: UUID, startedAt: Date)?
 
     /// Когда закончится текущая фаза. nil, пока таймер стоит или на паузе
     private(set) var endDate: Date?
@@ -60,7 +76,11 @@ final class TimerModel: ObservableObject {
     /// и сразу за этим квадрат растягивается в капсулу
     private static let serveDuration: Duration = .milliseconds(300)
 
-    init() {
+    private let clock: () -> Date
+
+    init(history: FocusHistory? = nil, clock: @escaping () -> Date = Date.init) {
+        self.clock = clock
+        self.history = history ?? FocusHistory()
         let defaults = UserDefaults.standard
         let saved = defaults.integer(forKey: Self.durationKey)
         if Self.durationRange.contains(saved) {
@@ -76,6 +96,27 @@ final class TimerModel: ObservableObject {
     }
 
     var isActive: Bool { state != .idle }
+    var isOnBreak: Bool { isActive && mode == .pomodoro && phase == .rest }
+    var completedPhases: [FocusPhase] {
+        guard let focusRun else { return [] }
+        return history.runs.first { $0.id == focusRun.id }?.phases ?? []
+    }
+    var currentSegments: [FocusPhase.Segment] { workClock?.phase(at: clock()).segments ?? [] }
+
+    func selectCategory(_ id: String) {
+        history.select(id)
+        refreshCategoryColor()
+    }
+
+    func archiveCategory(_ id: String) {
+        history.archiveCategory(id)
+        refreshCategoryColor()
+    }
+
+    func refreshCategoryColor() {
+        let category = history.selectedCategory
+        workClock?.select(category.id, at: clock(), color: FocusColor(category))
+    }
 
     var editableDuration: Int { isActive ? remaining : selectedDuration }
 
@@ -86,13 +127,13 @@ final class TimerModel: ObservableObject {
     }
 
     func startPomodoro() {
-        serve(.pomodoro)
+        serve(.pomodoro, limit: pomodoro.cycles == 0 ? nil : pomodoro.cycles)
     }
 
     /// Подача: ракетка в трее бьёт по мячу со звуком, и время идёт сразу, с этого удара.
     /// Капсула раскрывается чуть позже, когда мяч улетел. Остаток округляется вверх,
     /// поэтому в первую секунду она всё равно показывает полное время, например 25:00
-    private func serve(_ mode: Mode) {
+    private func serve(_ mode: Mode, limit: Int? = nil) {
         cancel()
         serveCount += 1
         // Подача поднимается раньше старта, чтобы трей ни на кадр не начал раскрываться
@@ -100,11 +141,16 @@ final class TimerModel: ObservableObject {
         onEvent?(.serve)
 
         // Время идёт сразу, с удара
+        cycleLimit = limit
         self.mode = mode
         phase = .work
         cycle = 1
+        let now = clock()
+        focusRun = (UUID(), now)
+        workClock = WorkClock(now: now, categoryID: history.selection, color: FocusColor(history.selectedCategory))
         let seconds = mode == .timer ? selectedDuration : pomodoro.workSeconds
-        begin(seconds: seconds)
+        workReference = seconds
+        begin(seconds: seconds, at: now)
         if seconds <= 3 { onEvent?(.countdownBeat(seconds)) }
 
         serveTask = Task { [weak self] in
@@ -120,23 +166,46 @@ final class TimerModel: ObservableObject {
     }
 
     func pause() {
-        guard state == .running, let end = endDate else { return }
+        guard state == .running else { return }
+        let now = clock()
+        if isFlow {
+            workClock?.setPaused(true, at: now)
+            state = .paused
+            return
+        }
+        guard let end = endDate else { return }
+        guard now < end else { scheduleTick(); return }
+        if isOnBreak { restPaused = now }
         stopTicking()
-        remaining = max(1, Int(end.timeIntervalSinceNow.rounded(.up)))
+        workClock?.setPaused(true, at: now)
+        remaining = max(1, Int(end.timeIntervalSince(now).rounded(.up)))
         endDate = nil
         state = .paused
     }
 
     func resume() {
         guard state == .paused else { return }
-        begin(seconds: remaining)
+        let now = clock()
+        workClock?.setPaused(false, at: now)
+        if isFlow { state = .running; return }
+        if let restPaused {
+            restStarted = restStarted?.addingTimeInterval(now.timeIntervalSince(restPaused))
+            self.restPaused = nil
+        }
+        begin(seconds: remaining, at: now)
     }
 
     func cancel() {
+        saveWorkPhase(at: clock())
         serveTask?.cancel()
         serveTask = nil
         isServing = false
         stopTicking()
+        savedPhaseID = nil
+        isFlow = false
+        restPaused = nil
+        restStarted = nil
+        focusRun = nil
         endDate = nil
         remaining = 0
         state = .idle
@@ -147,12 +216,13 @@ final class TimerModel: ObservableObject {
 
     /// Значение с линейки: до старта это длина таймера, во время работы — новый остаток фазы
     func setDuration(_ value: Int) {
+        guard !isFlow else { return }
         let value = value.clamped(to: Self.durationRange)
         switch state {
         case .idle:
             selectedDuration = value
         case .running:
-            begin(seconds: value)
+            begin(seconds: value, at: clock())
         case .paused:
             remaining = value
         }
@@ -165,8 +235,9 @@ final class TimerModel: ObservableObject {
 
     // MARK: - Ход времени
 
-    private func begin(seconds: Int) {
-        endDate = Date().addingTimeInterval(TimeInterval(seconds))
+    private func begin(seconds: Int, at now: Date) {
+        endDate = now.addingTimeInterval(TimeInterval(seconds))
+        workClock?.setRemaining(seconds, at: now)
         remaining = seconds
         state = .running
         scheduleTick()
@@ -178,11 +249,11 @@ final class TimerModel: ObservableObject {
         ticker?.invalidate()
         guard state == .running, let end = endDate else { return }
 
-        let left = end.timeIntervalSinceNow
+        let left = end.timeIntervalSince(clock())
         if left <= 0 {
             remaining = 0
             onEvent?(.countdownBeat(0))
-            phaseFinished()
+            phaseFinished(at: end)
             return
         }
 
@@ -228,10 +299,87 @@ final class TimerModel: ObservableObject {
         }
     }
 
+    private func saveWorkPhase(at end: Date) {
+        guard let workClock, let focusRun else { return }
+        self.workClock = nil
+        var recorded = workClock.phase(at: end)
+        if isFlow { recorded.flowReference = workReference }
+        if let savedPhaseID, history.phase(savedPhaseID) != nil {
+            history.extend(savedPhaseID, with: recorded)
+            return
+        }
+        guard recorded.seconds > 0 else { return }
+        savedPhaseID = recorded.id
+        recorded.cycle = cycle
+        history.append(recorded, to: focusRun.id, startedAt: focusRun.startedAt)
+    }
+
+    func enterFlow() {
+        refresh()
+        guard canExtend, phase == .work else { return }
+        stopTicking()
+        isFlow = true
+        endDate = nil
+        workClock?.setDeadline(.distantFuture)
+        remaining = 0
+    }
+
+    func finishFlow() {
+        guard isFlow else { return }
+        phaseFinished(at: clock())
+    }
+
+    private func extendDeadline() {
+        if let endDate {
+            let extended = endDate.addingTimeInterval(300)
+            self.endDate = extended
+            workClock?.setDeadline(extended)
+            scheduleTick()
+        } else {
+            remaining += 300
+        }
+    }
+
+    func extendFiveMinutes() {
+        let requestedCycle = cycle
+        refresh()
+        guard cycle == requestedCycle, canExtend else { return }
+        let now = clock()
+        if phase == .work {
+            extendDeadline()
+            return
+        }
+        guard let restStarted, let id = savedPhaseID, let previous = history.phase(id),
+              var segment = previous.segments.last else { return }
+        let elapsed = max(0, (restPaused ?? now).timeIntervalSince(restStarted))
+        segment.seconds = min(300, Int(elapsed))
+        if segment.seconds > 0 {
+            history.extend(id, with: FocusPhase(startedAt: restStarted, segments: [segment]))
+        }
+        if elapsed >= 300 {
+            self.restStarted = restStarted.addingTimeInterval(300)
+            extendDeadline()
+        } else {
+            let paused = state == .paused
+            self.restStarted = nil
+            restPaused = nil
+            phase = .work
+            workClock = WorkClock(now: now, categoryID: history.selection, color: FocusColor(history.selectedCategory))
+            let left = 300 - segment.seconds
+            if paused {
+                remaining = left
+                workClock?.setPaused(true, at: now)
+            } else {
+                begin(seconds: left, at: now)
+            }
+        }
+    }
+
     /// Фаза дошла до нуля: решаем, что дальше. В помодоро после последней работы отдыха нет
-    private func phaseFinished() {
+    private func phaseFinished(at end: Date) {
         stopTicking()
         endDate = nil
+        saveWorkPhase(at: end)
 
         switch (mode, phase) {
         case (.timer, _):
@@ -239,21 +387,27 @@ final class TimerModel: ObservableObject {
             onEvent?(.timerFinished)
 
         case (.pomodoro, .work):
-            let total = pomodoro.cycles
-            if cycle >= total {
+            if let total = cycleLimit, cycle >= total {
                 cancel()
                 onEvent?(.pomodoroFinished(cycles: total))
             } else {
+                isFlow = false
                 phase = .rest
-                begin(seconds: pomodoro.restSeconds)
-                onEvent?(.workFinished(cycle: cycle, of: total, restSeconds: pomodoro.restSeconds))
+                let now = clock()
+                restStarted = now
+                begin(seconds: pomodoro.restSeconds, at: now)
+                onEvent?(.workFinished(cycle: cycle, of: cycleLimit, restSeconds: pomodoro.restSeconds))
             }
 
         case (.pomodoro, .rest):
+            savedPhaseID = nil
+            workReference = pomodoro.workSeconds
             cycle += 1
             phase = .work
-            begin(seconds: pomodoro.workSeconds)
-            onEvent?(.restFinished(nextCycle: cycle, of: pomodoro.cycles, workSeconds: pomodoro.workSeconds))
+            let now = clock()
+            workClock = WorkClock(now: now, categoryID: history.selection, color: FocusColor(history.selectedCategory))
+            begin(seconds: pomodoro.workSeconds, at: now)
+            onEvent?(.restFinished(nextCycle: cycle, of: cycleLimit, workSeconds: pomodoro.workSeconds))
         }
     }
 }
@@ -262,7 +416,7 @@ final class TimerModel: ObservableObject {
 /// Меняются на лету: новая длина действует со следующей фазы
 @MainActor
 final class PomodoroSettings: ObservableObject {
-    static let cyclesRange = 1...12
+    static let cyclesRange = 0...12
     static let workRange = 1...7_200
     static let restRange = 1...3_600
 
@@ -277,14 +431,14 @@ final class PomodoroSettings: ObservableObject {
     }
 
     init() {
-        cycles = Self.load(Keys.cycles, default: 4, range: Self.cyclesRange)
+        cycles = Self.load(Keys.cycles, default: 0, range: Self.cyclesRange)
         workSeconds = Self.loadDuration(Keys.work, legacy: "pomodoro.work", minutes: 25, range: Self.workRange)
         restSeconds = Self.loadDuration(Keys.rest, legacy: "pomodoro.rest", minutes: 5, range: Self.restRange)
     }
 
     /// Весь подход целиком: работа × циклы и отдых между ними
     var totalSeconds: Int {
-        cycles * workSeconds + (cycles - 1) * restSeconds
+        cycles * workSeconds + max(0, cycles - 1) * restSeconds
     }
 
     private func save(_ value: Int, _ key: String) {

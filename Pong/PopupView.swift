@@ -17,24 +17,76 @@ struct PopupView: View {
     @ObservedObject var presence: PopupPresence
     let actions: PopupActions
 
+    private let leadingPage = AnyTransition.move(edge: .leading).combined(with: .opacity)
+    private let trailingPage = AnyTransition.move(edge: .trailing).combined(with: .opacity)
+
     var body: some View {
         ZStack {
-            switch presence.page {
-            case .timer:
-                TimerPage(model: model, presence: presence, actions: actions)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            case .pomodoro:
-                PomodoroPage(model: model, settings: model.pomodoro, presence: presence, actions: actions)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            if presence.page == .pomodoro || presence.page == .history {
+                pomodoroPages
+                    .transition(trailingPage)
+            } else {
+                timerPages
+                    .transition(leadingPage)
             }
         }
         .id(presence.presentation)
-        .buttonStyle(PongButtonStyle())
-        .frame(width: Metrics.popupSize.width, height: Metrics.popupSize.height)
+        .frame(width: presence.contentSize.width, height: presence.contentSize.height)
+        .background {
+            if model.isFlow {
+                FlowBackground(history: model.history, running: model.state == .running,
+                               visible: presence.isVisible && presence.page == .timer)
+                    .opacity(presence.page == .timer ? 1 : 0)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: Metrics.popupCorner, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Metrics.popupCorner, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        }
+    }
+
+    private var pomodoroPages: some View {
+        ZStack {
+            if presence.page == .history {
+                FocusPage(title: "history", back: actions.backFromFocusPage) {
+                    FocusHistoryList(history: model.history, showsTitle: false)
+                }
+                .transition(trailingPage)
+            } else {
+                PomodoroPage(model: model, settings: model.pomodoro, history: model.history,
+                             presence: presence, actions: actions)
+                    .buttonStyle(PongButtonStyle())
+                    .transition(leadingPage)
+            }
+        }
+    }
+
+    private var timerPages: some View {
+        ZStack {
+            switch presence.page {
+            case .categories:
+                FocusPage(title: "categories", back: actions.backFromFocusPage) {
+                    ScrollView {
+                        WorkCategoryEditor(history: model.history, select: model.selectCategory,
+                                           archive: model.archiveCategory, didEdit: model.refreshCategoryColor)
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                .transition(trailingPage)
+            case .cycle(let phaseID):
+                FocusPage(title: "pomodoro", back: actions.backFromFocusPage) {
+                    ScrollView {
+                        FocusPhaseEditor(history: model.history, phaseID: phaseID, close: actions.backFromFocusPage)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .transition(trailingPage)
+            default:
+                TimerPage(model: model, history: model.history, presence: presence, actions: actions)
+                    .buttonStyle(PongButtonStyle())
+                    .transition(leadingPage)
+            }
         }
     }
 }
@@ -43,6 +95,7 @@ struct PopupView: View {
 
 struct TimerPage: View {
     @ObservedObject var model: TimerModel
+    @ObservedObject var history: FocusHistory
     let presence: PopupPresence
     let actions: PopupActions
 
@@ -61,32 +114,60 @@ struct TimerPage: View {
     var body: some View {
         DurationRuler(title: "Timer", duration: duration, style: .timer,
                       readoutColor: model.state == .paused ? .secondary : .primary,
+                      accent: model.isOnBreak ? .secondary : history.selectedCategory.color,
+                      focusMinutes: presence.focusTimerMinutes,
                       onFocusChange: { presence.setFocus(.timer, active: $0) }) { time, ruler in
             VStack(spacing: 0) {
-                ruler
+                if !model.isFlow { ruler }
 
                 HStack {
                     // Отменить можно сразу, даже пока мяч ещё улетает с ракетки
-                    Button("cancel", action: actions.cancel)
-                        .disabled(!model.isActive)
+                    if model.isActive {
+                        Button("finish", action: actions.cancel)
+                    } else {
+                        Button("pomodoro", action: actions.startPomodoro)
+                    }
                     Spacer()
-                    Button("pomodoro", action: actions.openPomodoro)
+                    Button(action: actions.openPomodoro) {
+                        HStack(spacing: 4) {
+                            Text("settings")
+                            Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true)
+                        }
+                    }
+                }
+                .overlay {
+                    if !model.isOnBreak {
+                        WorkCategoryMenu(history: history,
+                                         select: model.selectCategory, manage: actions.categories)
+                    }
                 }
                 .padding(.top, 10)
 
                 Spacer(minLength: 0)
 
+                if model.mode == .pomodoro && model.isActive {
+                    HStack(spacing: 14) {
+                        if model.canExtend { Button("+5 min", action: model.extendFiveMinutes) }
+                        if model.isFlow {
+                            Button(model.cycleLimit == model.cycle ? "finish cycle" : "take a break", action: model.finishFlow)
+                        } else if !model.isOnBreak {
+                            Button("flow", action: model.enterFlow)
+                        }
+                        Spacer()
+                    }
+                }
+
                 HStack(alignment: .lastTextBaseline, spacing: 8) {
                     VStack(alignment: .leading, spacing: 6) {
                         if model.mode == .pomodoro && model.isActive {
-                            CycleDots(total: model.pomodoro.cycles, cycle: model.cycle, phase: model.phase)
+                            CycleDots(model: model, history: history, open: actions.cycle)
                                 .transition(.opacity)
                         }
                         status
                         Button(primaryTitle, action: actions.primary)
                     }
                     Spacer()
-                    time
+                    if model.isFlow { Text("∞").font(.system(size: 54, weight: .light)) } else { time }
                 }
             }
             .padding(Metrics.popupPadding)
@@ -107,6 +188,7 @@ struct TimerPage: View {
     private func statusText(now: Date) -> String {
         if model.state == .paused { return "paused" }
 
+        if model.isFlow { return "flow" }
         let end = model.isActive
             ? (model.endDate ?? now)
             : now.addingTimeInterval(TimeInterval(model.editableDuration))
@@ -117,26 +199,32 @@ struct TimerPage: View {
     }
 }
 
-/// Точки циклов помодоро: пройденные — красные, текущий — бледно-красный
 struct CycleDots: View {
-    let total: Int
-    let cycle: Int
-    let phase: TimerModel.Phase
+    @ObservedObject var model: TimerModel
+    @ObservedObject var history: FocusHistory
+    let open: (UUID) -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(1...max(total, 1), id: \.self) { index in
-                Circle()
-                    .fill(color(for: index))
-                    .frame(width: 6, height: 6)
+        let last = max(model.cycleLimit ?? model.cycle, model.cycle)
+        let first = max(1, last - 11)
+        HStack(spacing: 2) {
+            if first > 1 { Text("+\(first - 1)").font(.caption2.monospacedDigit()) }
+            ForEach(first...last, id: \.self) { index in
+                if (index != model.cycle || model.isOnBreak), let phase = model.completedPhases.first(where: { $0.cycle == index }) {
+                    Button { open(phase.id) } label: {
+                        FocusCycleDot(segments: phase.segments, categories: history.allCategories, compact: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: "Cycle \(index)"))
+                } else if index == model.cycle, !model.isOnBreak {
+                    let segments = model.currentSegments
+                    FocusCycleDot(segments: segments.isEmpty ? [.init(categoryID: history.selection, seconds: 1)] : segments,
+                                  categories: history.allCategories, current: true, compact: true)
+                } else {
+                    FocusCycleDot(segments: [], categories: history.allCategories, compact: true)
+                }
             }
         }
-    }
-
-    private func color(for index: Int) -> Color {
-        if index < cycle || (index == cycle && phase == .rest) { return Theme.accent }
-        if index == cycle { return Theme.accent.opacity(0.45) }
-        return Color.primary.opacity(0.15)
     }
 }
 
@@ -145,6 +233,7 @@ struct CycleDots: View {
 struct PomodoroPage: View {
     @ObservedObject var model: TimerModel
     @ObservedObject var settings: PomodoroSettings
+    @ObservedObject var history: FocusHistory
     let presence: PopupPresence
     let actions: PopupActions
 
@@ -154,14 +243,18 @@ struct PomodoroPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Button(action: actions.back) {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("pomodoro")
+            HStack {
+                Button(action: actions.back) {
+                    Label("back", systemImage: "chevron.left")
+                }
+                Spacer()
+                Button(action: actions.history) {
+                    HStack(spacing: 4) {
+                        Text("history")
+                        Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true)
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
             Spacer(minLength: 0)
 
@@ -176,7 +269,7 @@ struct PomodoroPage: View {
             Spacer(minLength: 0)
 
             HStack(alignment: .firstTextBaseline) {
-                Text("total \(TimeFormat.duration(seconds: settings.totalSeconds))")
+                Text(settings.cycles == 0 ? "unlimited cycles" : "total \(TimeFormat.duration(seconds: settings.totalSeconds))")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText(value: Double(settings.totalSeconds)))
@@ -191,6 +284,8 @@ struct PomodoroPage: View {
     private func phaseRuler(_ title: String, duration: Binding<Int>, range: ClosedRange<Int>,
                             editor: PopupPresence.DurationEditor) -> some View {
         DurationRuler(title: title, duration: duration, style: .compact, range: range,
+                      accent: editor == .rest ? .secondary : history.category(history.selection).color,
+                      focusMinutes: editor == .work,
                       onFocusChange: { presence.setFocus(editor, active: $0) }) { time, ruler in
             VStack(spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
@@ -217,7 +312,7 @@ struct SettingRow: View {
                 .font(.system(size: 14, weight: .medium, design: .rounded))
             Spacer()
             stepButton("minus", delta: -1)
-            Text("\(value)")
+            Text(value == 0 ? "∞" : "\(value)")
                 .font(.system(size: 17, weight: .light, design: .rounded))
                 .monospacedDigit()
                 .contentTransition(.numericText(value: Double(value)))

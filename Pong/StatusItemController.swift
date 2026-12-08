@@ -48,12 +48,21 @@ final class StatusItemController: NSObject {
                 self?.updateCountdown(state: state, remaining: remaining)
             }
             .store(in: &cancellables)
+
+        model.history.objectWillChange
+            .sink { [weak self] in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.updateCountdown(state: self.model.state, remaining: self.model.remaining)
+                }
+            }
+            .store(in: &cancellables)
     }
 
     private func setUpButton() {
         guard let button = statusItem.button else { return }
 
-        let host = NSHostingView(rootView: StatusItemView(model: model, tray: tray))
+        let host = NSHostingView(rootView: StatusItemView(model: model, history: model.history, tray: tray))
         host.frame = NSRect(x: 0, y: 0, width: statusItem.length, height: NSStatusBar.system.thickness)
         // Как в paw: обычное aqua/darkAqua убирает серый оттенок .primary в строке меню.
         let icon = MenuBarIconContainer(content: host)
@@ -103,10 +112,15 @@ final class StatusItemController: NSObject {
 
     private func updateCountdown(state: TimerModel.State, remaining: Int) {
         // Ноль обрабатывается событием завершения отсчёта. Отмена таймера тоже выставляет 0.
+        if model.isFlow { countdown.hide(); return }
         if state == .running && remaining == 0 { return }
         if state == .running, (1...3).contains(remaining), !popup.isOpen,
            let button = statusItem.button {
-            countdown.show(remaining, below: button)
+            let resting = model.mode == .pomodoro && model.phase == .rest
+            let color = model.history.category(model.history.selection).color
+            countdown.show(remaining, below: button, color: resting ? .labelColor : NSColor(color),
+                           extend: model.canExtend ? { [weak model] in model?.extendFiveMinutes() } : nil,
+                           flow: model.canExtend && !resting ? { [weak model] in model?.enterFlow() } : nil)
         } else {
             countdown.hide(keepZero: true)
         }
@@ -133,7 +147,7 @@ final class StatusItemController: NSObject {
 
     private func updateWidth(active: Bool, remaining: Int) {
         let target = active
-            ? Metrics.capsuleWidth(for: TimeFormat.clock(remaining))
+            ? Metrics.capsuleWidth(for: model.isFlow ? "∞" : TimeFormat.clock(remaining))
             : Metrics.idleWidth
         guard target != width.target else { return }
         width.target = target

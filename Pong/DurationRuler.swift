@@ -30,6 +30,8 @@ struct DurationRuler<Layout: View>: View {
     let style: DurationRulerStyle
     let range: ClosedRange<Int>
     let readoutColor: Color
+    let accent: Color
+    let focusMinutes: Bool
     let onFocusChange: (Bool) -> Void
     let layout: (AnyView, AnyView) -> Layout
     @Binding private var duration: Int
@@ -43,12 +45,15 @@ struct DurationRuler<Layout: View>: View {
     @FocusState private var focusedUnit: Unit?
 
     init(title: String, duration: Binding<Int>, style: DurationRulerStyle, range: ClosedRange<Int> = TimerModel.durationRange,
-         readoutColor: Color = .primary, onFocusChange: @escaping (Bool) -> Void = { _ in },
+         readoutColor: Color = .primary, accent: Color = Theme.accent, focusMinutes: Bool = false,
+         onFocusChange: @escaping (Bool) -> Void = { _ in },
          @ViewBuilder layout: @escaping (AnyView, AnyView) -> Layout) {
         self.title = title
         self.style = style
         self.range = range
         self.readoutColor = readoutColor
+        self.accent = accent
+        self.focusMinutes = focusMinutes
         self.onFocusChange = onFocusChange
         self.layout = layout
         _duration = duration
@@ -63,6 +68,9 @@ struct DurationRuler<Layout: View>: View {
 
     var body: some View {
         layout(AnyView(readout), AnyView(scale))
+            .task {
+                if focusMinutes { focusedUnit = .minutes }
+            }
             .onChange(of: focusedUnit) { _, field in
                 draft = nil
                 if let field { selectScrollUnit(field) }
@@ -93,9 +101,9 @@ struct DurationRuler<Layout: View>: View {
             .frame(height: style.scaleHeight)
             .overlay(alignment: .top) {
                 Capsule()
-                    .fill(Theme.accent)
+                    .fill(accent)
                     .frame(width: compact ? 3 : 4, height: compact ? 17 : (style == .timer ? 26 : 29))
-                    .shadow(color: Theme.accent.opacity(0.45), radius: 3)
+                    .shadow(color: accent.opacity(0.45), radius: 3)
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
@@ -137,24 +145,19 @@ struct DurationRuler<Layout: View>: View {
         return Text(shown.formatted(.number.precision(.integerLength(digits...)).grouping(.never)))
             .contentTransition(.numericText(value: Double(shown)))
             .modifier(DigitPulse(pulse: style != .timer || focusedUnit != nil || dragCenter != nil ? number : -1))
-            .foregroundStyle(selected ? Theme.accent : readoutColor)
+            .foregroundStyle(selected ? accent : readoutColor)
             .padding(.horizontal, style == .timer ? 1 : (compact ? 3 : 5))
             .padding(.vertical, style == .timer ? 0 : 2)
             .background {
                 if selected || hoveredUnit == field {
                     RoundedRectangle(cornerRadius: 7)
-                        .fill(selected ? Theme.accent.opacity(0.09) : Color.primary.opacity(0.07))
+                        .fill(selected ? accent.opacity(0.09) : Color.primary.opacity(0.07))
                 }
             }
-            .overlay {
-                if focused {
-                    RoundedRectangle(cornerRadius: 7)
-                        .strokeBorder(Color.primary.opacity(0.6), lineWidth: 1)
-                }
-            }
+            .pongFocusOutline(focused)
             .overlay(alignment: .bottom) {
                 if editing {
-                    Capsule().fill(Theme.accent).frame(width: compact ? 15 : 24, height: 2)
+                    Capsule().fill(accent).frame(width: compact ? 15 : 24, height: 2)
                 }
             }
             .contentShape(Rectangle())
@@ -181,7 +184,7 @@ struct DurationRuler<Layout: View>: View {
     private func selectScrollUnit(_ field: Unit) {
         guard scrollUnit != field else { return }
         scrollRemainder = 0
-        withAnimation(Motion.spring) { scrollUnit = field }
+        withAnimation(.easeInOut(duration: 0.30)) { scrollUnit = field }
     }
 
     private func handleKey(_ press: KeyPress, field: Unit) -> KeyPress.Result {
@@ -337,13 +340,15 @@ private struct RulerScale: View, Animatable {
     static func spacing(zoom: Double, style: DurationRulerStyle) -> Double {
         let coarse = (style == .timer ? 9.0 : (style == .compact ? 10.0 : 13.0)) / 60
         let fine = style == .compact ? 4.0 : 5.2
-        return coarse + (fine - coarse) * min(1, max(0, zoom))
+        return coarse * pow(fine / coarse, zoom.clamped(to: 0...1))
     }
 
     var body: some View {
         Canvas { context, size in
             let scale = Self.spacing(zoom: zoom, style: style)
             let fine = min(1, max(0, zoom))
+            // Секундные риски постепенно исчезают, когда между ними остаётся меньше двух точек.
+            let detail = fine * (scale - 1).clamped(to: 0...1)
             let radius = size.width / 2 / scale
             let first = max(0, Int((center - radius).rounded(.down)))
             let last = min(maximum, Int((center + radius).rounded(.up)))
@@ -351,25 +356,26 @@ private struct RulerScale: View, Animatable {
             for second in first...last {
                 let minute = second % 60 == 0
                 let major = second % 300 == 0
-                if !minute && scale < 1 { continue }
+                if !minute && detail == 0 { continue }
 
                 let x = size.width / 2 + (Double(second) - center) * scale
                 let tickWidth: CGFloat = major ? 2 : (minute ? 1.5 : 0.9)
                 let tall = minute || second % 10 == 0
                 let tickHeight: CGFloat = tall ? (compact ? 13 : 21) : (compact ? 6 : 9)
                 let height = minute && !major ? tickHeight * (0.57 + fine * 0.30) : tickHeight
-                let opacity = minute ? (major ? 0.82 : 0.46 + fine * 0.25) : fine * (tall ? 0.46 : 0.25)
+                let opacity = minute ? (major ? 0.82 : 0.46 + fine * 0.25) : detail * (tall ? 0.46 : 0.25)
                 let left = x - tickWidth / 2
                 let alignedLeft = minute ? (left * displayScale).rounded() / displayScale : left
                 let tick = CGRect(x: alignedLeft, y: 3, width: tickWidth, height: height)
                 context.fill(Path(roundedRect: tick, cornerRadius: major ? 0.5 : tickWidth / 2),
                              with: .color(.primary.opacity(opacity)))
 
-                if major || (fine > 0 && second % 10 == 0) {
+                let labelOpacity = major ? 1 : (minute ? fine : detail)
+                if labelOpacity > 0 && second % 10 == 0 {
                     let label = minute ? "\(second / 60)" : ":\(second % 60)"
                     let text = Text(label)
                         .font(.system(size: compact ? 9 : 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color.secondary.opacity(major ? 1 : fine))
+                        .foregroundStyle(Color.secondary.opacity(labelOpacity))
                     context.draw(text, at: CGPoint(x: x, y: size.height - 7))
                 }
             }

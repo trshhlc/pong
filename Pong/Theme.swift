@@ -67,6 +67,18 @@ enum Motion {
     static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.86)
 }
 
+extension View {
+    func pongFocusOutline(_ focused: Bool) -> some View {
+        overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(Color.primary.opacity(0.6), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 extension NSImage {
     /// Маска со скруглёнными углами для NSVisualEffectView: растягивается без искажения углов
     static func roundedMask(radius: CGFloat) -> NSImage {

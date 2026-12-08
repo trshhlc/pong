@@ -6,8 +6,8 @@
 //  с вырезанной ракеткой и красным мячом (ServeIcon), пока идёт — тот же квадрат,
 //  растянутый в капсулу со временем.
 //
-//  Фон монохромный, как системные иконки: цвета строки меню, а ракетка и время в нём
-//  вырезаны насквозь. На отдыхе капсула становится красной, на паузе — контуром.
+//  В покое фон монохромный. Во время работы капсула окрашена цветом категории,
+//  на отдыхе нейтральная, на паузе остаётся контур.
 //
 //  Старт начинается с подачи: удар со звуком, время сразу пошло, а мяч за 0.3 с
 //  улетает с ракетки (TimerModel.serve). Потом плавность складывается из трёх слоёв:
@@ -26,6 +26,7 @@ enum TrayLook {
 
 struct StatusItemView: View {
     @ObservedObject var model: TimerModel
+    @ObservedObject var history: FocusHistory
     @ObservedObject var tray: TrayState
 
     /// Капсула со временем. Пока мяч улетает на подаче, ещё ракетка, хотя время уже идёт
@@ -38,31 +39,38 @@ struct StatusItemView: View {
         switch model.state {
         case .idle: return .idle
         case .paused: return .paused
-        case .running: return model.mode == .pomodoro && model.phase == .rest ? .rest : .work
+        case .running: return model.isOnBreak ? .rest : .work
         }
     }
 
     private var textColor: Color {
+        let category = history.selectedCategory
         switch look {
-        case .idle, .work: .primary // цвет не важен: текст вырезается из капсулы
-        case .rest: Theme.ink
-        case .paused: .primary.opacity(0.65)
+        case .work: return category.ink
+        case .idle, .rest: return .primary
+        case .paused: return model.isOnBreak ? .primary.opacity(0.65) : category.color
         }
     }
 
     var body: some View {
         ZStack {
             // Один фон на всё время: квадрат в покое, капсула во время работы
-            TrayCapsule(look: look)
+            TrayCapsule(look: look, color: history.selectedCategory.color, resting: model.isOnBreak)
+                .overlay {
+                    if model.isFlow {
+                        FlowBackground(history: history, running: model.state == .running,
+                                       visible: showsTime, intensity: 0.8)
+                            .clipShape(RoundedRectangle(cornerRadius: Metrics.trayCorner, style: .continuous))
+                            .opacity(look == .paused ? 0 : 1)
+                    }
+                }
                 .padding(.horizontal, Metrics.capsuleInset)
                 .padding(.vertical, Metrics.capsuleVInset)
 
             if showsTime {
-                Text(TimeFormat.clock(model.remaining))
+                Text(model.isFlow ? "∞" : TimeFormat.clock(model.remaining))
                     .font(Font(Metrics.trayFont))
                     .foregroundStyle(textColor)
-                    // На работе время вырезано из капсулы и сквозь него видна строка меню
-                    .blendMode(look == .work ? .destinationOut : .normal)
                     .contentTransition(.numericText(countsDown: true))
                     .lineLimit(1)
                     .fixedSize()
@@ -75,7 +83,7 @@ struct StatusItemView: View {
                     ))
             } else {
                 // На каждой подаче мяч улетает с ракетки, и трей раскрывается в капсулу
-                ServeIcon(serve: model.serveCount)
+                ServeIcon(serve: model.serveCount, accent: history.selectedCategory.color)
                     .padding(.horizontal, Metrics.capsuleInset)
                     .padding(.vertical, Metrics.capsuleVInset)
                     .transition(.asymmetric(
@@ -105,6 +113,7 @@ struct StatusItemView: View {
         .animation(Motion.spring, value: showsTime)
         .animation(Motion.snappy, value: model.remaining)
         .animation(.easeInOut(duration: 0.25), value: look)
+        .animation(.easeInOut(duration: 0.25), value: history.selection)
     }
 }
 
@@ -112,15 +121,25 @@ struct StatusItemView: View {
 /// и плавно меняются местами, поэтому переход «работа → пауза → отдых» тоже анимируется
 struct TrayCapsule: View {
     let look: TrayLook
+    let color: Color
+    let resting: Bool
+
+    private var fill: Color {
+        switch look {
+        case .idle: .primary
+        case .work: color
+        case .rest, .paused: .primary.opacity(0.17)
+        }
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Metrics.trayCorner, style: .continuous)
         ZStack {
             shape
-                .fill(look == .rest ? Theme.accent : Color.primary)
+                .fill(fill)
                 .opacity(look == .paused ? 0 : 1)
             shape
-                .strokeBorder(Color.primary.opacity(0.5), lineWidth: 1.2)
+                .strokeBorder(resting ? Color.primary.opacity(0.5) : color, lineWidth: 1.2)
                 .opacity(look == .paused ? 1 : 0)
         }
     }

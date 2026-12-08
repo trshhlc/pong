@@ -24,20 +24,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var popup: PopupController?
     private var statusItem: StatusItemController?
 #if DEBUG
-    private var rulerLabWindow: NSWindow?
+    private var labWindow: NSWindow?
 #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
 #if DEBUG
+        if CommandLine.arguments.contains("--category-lab") {
+            showLab(CategoryLab(), title: "Pong · Категории")
+            return
+        }
         if CommandLine.arguments.contains("--ruler-lab") {
-            NSApp.setActivationPolicy(.regular)
-            let window = NSWindow(contentViewController: NSHostingController(rootView: RulerLab()))
-            window.title = "Pong · Ruler Lab"
-            window.styleMask = [.titled, .closable, .miniaturizable]
-            window.isReleasedWhenClosed = false
-            window.center()
-            window.makeKeyAndOrderFront(nil)
-            rulerLabWindow = window
+            showLab(RulerLab(), title: "Pong · Ruler Lab")
             return
         }
 #endif
@@ -65,8 +62,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
 #if DEBUG
+    private func showLab<Content: View>(_ content: Content, title: String) {
+        NSApp.setActivationPolicy(.regular)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+        window.title = title
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        labWindow = window
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        rulerLabWindow != nil
+        labWindow != nil
     }
 #endif
 }

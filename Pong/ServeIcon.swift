@@ -17,6 +17,7 @@ import SwiftUI
 struct ServeIcon: View {
     /// Каждое увеличение запускает подачу
     var serve: Int
+    var accent: Color
 
     var body: some View {
         GeometryReader { geo in
@@ -60,7 +61,7 @@ struct ServeIcon: View {
         )
         let scale = 1 - (1 - g.farScale) * flight
         return Circle()
-            .fill(Theme.accent)
+            .fill(accent)
             .frame(width: g.ballRadius * 2 * side, height: g.ballRadius * 2 * side)
             .scaleEffect(scale)
             .offset(x: (center.x - g.ballRadius) * side, y: (center.y - g.ballRadius) * side)

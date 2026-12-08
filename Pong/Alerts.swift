@@ -43,16 +43,20 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
 
         case let .workFinished(cycle, total, rest):
             play(ping)
-            notify("Break · \(TimeFormat.duration(seconds: rest))", "Cycle \(cycle) of \(total) done")
+            notify("Break · \(TimeFormat.duration(seconds: rest))", cycleLabel(cycle, total) + " done")
 
         case let .restFinished(next, total, work):
             play(pop)
-            notify("Back to work", "Cycle \(next) of \(total) · \(TimeFormat.duration(seconds: work))")
+            notify("Back to work", cycleLabel(next, total) + " · \(TimeFormat.duration(seconds: work))")
 
         case let .pomodoroFinished(cycles):
             play(pop)
             notify("Pomodoro done", "\(cycles) \(cycles == 1 ? "cycle" : "cycles") complete")
         }
+    }
+
+    private func cycleLabel(_ cycle: Int, _ total: Int?) -> String {
+        "Cycle \(cycle)" + (total.map { " of \($0)" } ?? "")
     }
 
     /// Системные звуки из /System/Library/Sounds: Ping и Pop как раз про пинг-понг.
