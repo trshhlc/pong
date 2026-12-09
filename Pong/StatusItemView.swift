@@ -56,14 +56,6 @@ struct StatusItemView: View {
         ZStack {
             // Один фон на всё время: квадрат в покое, капсула во время работы
             TrayCapsule(look: look, color: history.selectedCategory.color, resting: model.isOnBreak)
-                .overlay {
-                    if model.isFlow {
-                        FlowBackground(history: history, running: model.state == .running,
-                                       visible: showsTime, intensity: 0.8)
-                            .clipShape(RoundedRectangle(cornerRadius: Metrics.trayCorner, style: .continuous))
-                            .opacity(look == .paused ? 0 : 1)
-                    }
-                }
                 .padding(.horizontal, Metrics.capsuleInset)
                 .padding(.vertical, Metrics.capsuleVInset)
 
@@ -71,7 +63,6 @@ struct StatusItemView: View {
                 Text(model.isFlow ? "∞" : TimeFormat.clock(model.remaining))
                     .font(Font(Metrics.trayFont))
                     .foregroundStyle(textColor)
-                    .contentTransition(.numericText(countsDown: true))
                     .lineLimit(1)
                     .fixedSize()
                     .transition(.asymmetric(
@@ -111,7 +102,6 @@ struct StatusItemView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .animation(Motion.spring, value: showsTime)
-        .animation(Motion.snappy, value: model.remaining)
         .animation(.easeInOut(duration: 0.25), value: look)
         .animation(.easeInOut(duration: 0.25), value: history.selection)
     }

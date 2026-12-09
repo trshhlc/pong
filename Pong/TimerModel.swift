@@ -51,7 +51,9 @@ final class TimerModel: ObservableObject {
     let pomodoro = PomodoroSettings()
     let history: FocusHistory
     var onEvent: ((Event) -> Void)?
-    @Published private(set) var isFlow = false
+    @Published private(set) var isFlow = false {
+        didSet { updateActivity() }
+    }
     private(set) var cycleLimit: Int?
     private var restStarted: Date?
     private var restPaused: Date?
@@ -287,7 +289,7 @@ final class TimerModel: ObservableObject {
     private var activity: NSObjectProtocol?
 
     private func updateActivity() {
-        let needed = state == .running || isServing
+        let needed = (state == .running && !isFlow) || isServing
         if needed, activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(
                 options: .userInitiatedAllowingIdleSystemSleep,

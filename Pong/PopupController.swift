@@ -17,6 +17,8 @@ final class PopupController: NSObject {
     let presence = PopupPresence()
     private let model: TimerModel
     private let panel: PopupPanel
+    private let host = NSHostingView<PopupView?>(rootView: nil)
+    private var root: PopupView?
     private weak var anchor: NSStatusBarButton?
     private var monitors: [Any] = []
     private(set) var isOpen = false
@@ -36,7 +38,7 @@ final class PopupController: NSObject {
             categories: { [weak self] in self?.showPage(.categories) },
             backFromFocusPage: { [weak self] in self?.backFromFocusPage() }
         )
-        let root = PopupView(model: model, presence: presence, actions: actions)
+        root = PopupView(model: model, presence: presence, actions: actions)
 
         // Размытый фон как у системных поповеров, углы скругляет маска.
         // Тень окна macOS строит по прозрачности, поэтому она тоже скруглённая
@@ -46,7 +48,6 @@ final class PopupController: NSObject {
         background.state = .active
         background.maskImage = .roundedMask(radius: Metrics.popupCorner)
 
-        let host = NSHostingView(rootView: root)
         host.sizingOptions = []
         host.frame = background.bounds
         host.autoresizingMask = [.width, .height]
@@ -70,6 +71,7 @@ final class PopupController: NSObject {
         anchor = button
         let frame = targetFrame(below: button)
         presence.beginPresentation(size: frame.size)
+        host.rootView = root
 
         // Окно выезжает на 6 точек сверху вниз и проявляется
         panel.setFrame(frame.offsetBy(dx: 0, dy: 6), display: false)
@@ -104,6 +106,7 @@ final class PopupController: NSObject {
                 // Если за это время окно открыли снова, не прячем его
                 guard let self, !self.isOpen else { return }
                 self.panel.orderOut(nil)
+                self.host.rootView = nil
             }
         })
     }

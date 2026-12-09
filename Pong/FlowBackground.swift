@@ -4,23 +4,28 @@ struct FlowBackground: View {
     @ObservedObject var history: FocusHistory
     let running: Bool
     let visible: Bool
-    var intensity: Double = 0.34
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var elapsed: TimeInterval = 0
     @State private var started: Date?
 
     var body: some View {
         let palette = FlowPalette(history.selectedCategory)
-        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !visible || !running || reduceMotion)) { tick in
-            let seconds = elapsed + (started.map { max(0, tick.date.timeIntervalSince($0)) } ?? 0)
-            gradient(at: reduceMotion ? 0 : seconds, palette: palette)
+        Group {
+            if visible && running && !reduceMotion {
+                TimelineView(.periodic(from: started ?? .now, by: 1.0 / 24)) { tick in
+                    let seconds = elapsed + (started.map { max(0, tick.date.timeIntervalSince($0)) } ?? 0)
+                    gradient(at: seconds, palette: palette)
+                }
+            } else {
+                gradient(at: reduceMotion ? 0 : elapsed, palette: palette)
+            }
         }
         .onChange(of: running, initial: true) { _, active in
             let now = Date()
             if let started { elapsed += now.timeIntervalSince(started) }
             started = active ? now : nil
         }
-        .opacity(intensity)
+        .opacity(0.34)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
