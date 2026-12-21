@@ -148,10 +148,11 @@ struct TimerPage: View {
                 if model.mode == .pomodoro && model.isActive {
                     HStack(spacing: 14) {
                         if model.canExtend { Button("+5 min", action: model.extendFiveMinutes) }
-                        if model.isFlow {
-                            Button(model.cycleLimit == model.cycle ? "finish cycle" : "take a break", action: model.finishFlow)
-                        } else if !model.isOnBreak {
+                        if model.canExtend && !model.isOnBreak {
                             Button("flow", action: model.enterFlow)
+                        }
+                        if model.canFinishWork {
+                            Button(model.cycleLimit == model.cycle ? "finish cycle" : "take a break", action: model.finishWork)
                         }
                         Spacer()
                     }

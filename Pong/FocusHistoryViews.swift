@@ -167,8 +167,6 @@ struct FocusHistoryList: View {
         let calendar = Calendar.current
         let phases = history.runs.flatMap(\.phases)
         let grouped = Dictionary(grouping: phases) { calendar.startOfDay(for: $0.startedAt) }
-        let maximum = max(1, phases.filter { $0.flowReference == nil }.map(\.seconds).max()
-                          ?? phases.compactMap(\.flowReference).max() ?? 1)
         VStack(alignment: .leading, spacing: 16) {
             if showsTitle {
                 Text(verbatim: "history").font(.system(size: 24, weight: .semibold, design: .rounded))
@@ -183,7 +181,7 @@ struct FocusHistoryList: View {
                                 Text(title(for: day, calendar: calendar))
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.secondary)
-                                dayRow((grouped[day] ?? []).sorted { $0.startedAt < $1.startedAt }, maximum: maximum)
+                                dayRow((grouped[day] ?? []).sorted { $0.startedAt < $1.startedAt })
                             }
                         }
                     }
@@ -192,12 +190,18 @@ struct FocusHistoryList: View {
         }
     }
 
-    private func dayRow(_ phases: [FocusPhase], maximum: Int) -> some View {
-        ScrollView(.horizontal) {
+    /// Каждый день масштабируется сам: самая длинная обычная фаза дня — во всю высоту.
+    /// Flow в максимум не входит, иначе сжал бы остальные; длинный flow упирается в потолок.
+    /// Даже самая короткая фаза не ниже четверти высоты
+    private func dayRow(_ phases: [FocusPhase]) -> some View {
+        let maximum = max(1, phases.filter { $0.flowReference == nil }.map(\.seconds).max()
+                          ?? phases.compactMap(\.flowReference).max() ?? 1)
+        return ScrollView(.horizontal) {
             HStack(alignment: .bottom, spacing: 5) {
                 ForEach(phases) { phase in
+                    let share = CGFloat(min(phase.seconds, maximum)) / CGFloat(maximum)
                     FocusPhaseButton(history: history, phase: phase,
-                                     barHeight: historyChartHeight * CGFloat(min(phase.seconds, maximum)) / CGFloat(maximum))
+                                     barHeight: historyChartHeight * max(0.25, share))
                 }
             }
             .background(alignment: .bottom) {

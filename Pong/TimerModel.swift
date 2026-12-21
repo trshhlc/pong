@@ -59,12 +59,10 @@ final class TimerModel: ObservableObject {
     private var restPaused: Date?
     private var savedPhaseID: UUID?
     private var workReference = 0
-    var canExtend: Bool {
-        guard isActive, mode == .pomodoro, !isFlow else { return false }
-        guard isOnBreak else { return true }
-        guard let id = savedPhaseID, let phase = history.phase(id) else { return false }
-        return phase.flowReference == nil
-    }
+    /// +5 минут есть в любой фазе помодоро, кроме самого flow: там нет срока окончания
+    var canExtend: Bool { isActive && mode == .pomodoro && !isFlow }
+    /// Работу помодоро можно закончить раньше и уйти на перерыв, в flow и без
+    var canFinishWork: Bool { isActive && mode == .pomodoro && phase == .work }
 
     private var workClock: WorkClock?
     private var focusRun: (id: UUID, startedAt: Date)?
@@ -326,8 +324,11 @@ final class TimerModel: ObservableObject {
         remaining = 0
     }
 
-    func finishFlow() {
-        guard isFlow else { return }
+    /// Закончить работу сейчас: перерыв, а на последнем цикле — конец помодоро
+    func finishWork() {
+        let requestedCycle = cycle
+        refresh()
+        guard cycle == requestedCycle, canFinishWork else { return }
         phaseFinished(at: clock())
     }
 
@@ -351,8 +352,9 @@ final class TimerModel: ObservableObject {
             extendDeadline()
             return
         }
+        // Работа до перерыва не попала в историю: просто продлеваем перерыв
         guard let restStarted, let id = savedPhaseID, let previous = history.phase(id),
-              var segment = previous.segments.last else { return }
+              var segment = previous.segments.last else { extendDeadline(); return }
         let elapsed = max(0, (restPaused ?? now).timeIntervalSince(restStarted))
         segment.seconds = min(300, Int(elapsed))
         if segment.seconds > 0 {
