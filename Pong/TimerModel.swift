@@ -146,8 +146,11 @@ final class TimerModel: ObservableObject {
         phase = .work
         cycle = 1
         let now = clock()
-        focusRun = (UUID(), now)
-        workClock = WorkClock(now: now, categoryID: history.selection, color: FocusColor(history.selectedCategory))
+        // В историю попадает только помодоро. Простой таймер ничего не записывает
+        if mode == .pomodoro {
+            focusRun = (UUID(), now)
+            workClock = WorkClock(now: now, categoryID: history.selection, color: FocusColor(history.selectedCategory))
+        }
         let seconds = mode == .timer ? selectedDuration : pomodoro.workSeconds
         workReference = seconds
         begin(seconds: seconds, at: now)

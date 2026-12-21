@@ -96,7 +96,7 @@ struct PopupView: View {
 struct TimerPage: View {
     @ObservedObject var model: TimerModel
     @ObservedObject var history: FocusHistory
-    let presence: PopupPresence
+    @ObservedObject var presence: PopupPresence
     let actions: PopupActions
 
     private var duration: Binding<Int> {
@@ -115,8 +115,9 @@ struct TimerPage: View {
         DurationRuler(title: "Timer", duration: duration, style: .timer,
                       readoutColor: model.state == .paused ? .secondary : .primary,
                       accent: model.isOnBreak ? .secondary : history.selectedCategory.color,
-                      focusMinutes: presence.focusTimerMinutes,
-                      onFocusChange: { presence.setFocus(.timer, active: $0) }) { time, ruler in
+                      focusMinutes: true, focusRequest: presence.focusRequest,
+                      onFocusChange: { presence.setFocus(.timer, active: $0) },
+                      onDraftChange: { presence.setDrafting($0) }) { time, ruler in
             VStack(spacing: 0) {
                 if !model.isFlow { ruler }
 
@@ -172,6 +173,10 @@ struct TimerPage: View {
                 }
             }
             .padding(Metrics.popupPadding)
+        }
+        // Во flow цифр нет, и фокус пропадает. Когда цифры вернулись, возвращаем и фокус
+        .onChange(of: model.isFlow) { _, flow in
+            if !flow { Task { @MainActor in presence.requestDurationFocus() } }
         }
     }
 
@@ -235,7 +240,7 @@ struct PomodoroPage: View {
     @ObservedObject var model: TimerModel
     @ObservedObject var settings: PomodoroSettings
     @ObservedObject var history: FocusHistory
-    let presence: PopupPresence
+    @ObservedObject var presence: PopupPresence
     let actions: PopupActions
 
     private var startTitle: String {
@@ -286,8 +291,9 @@ struct PomodoroPage: View {
                             editor: PopupPresence.DurationEditor) -> some View {
         DurationRuler(title: title, duration: duration, style: .compact, range: range,
                       accent: editor == .rest ? .secondary : history.category(history.selection).color,
-                      focusMinutes: editor == .work,
-                      onFocusChange: { presence.setFocus(editor, active: $0) }) { time, ruler in
+                      focusMinutes: editor == .work, focusRequest: presence.focusRequest,
+                      onFocusChange: { presence.setFocus(editor, active: $0) },
+                      onDraftChange: { presence.setDrafting($0) }) { time, ruler in
             VStack(spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title)

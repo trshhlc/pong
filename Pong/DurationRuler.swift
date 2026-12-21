@@ -31,8 +31,13 @@ struct DurationRuler<Layout: View>: View {
     let range: ClosedRange<Int>
     let readoutColor: Color
     let accent: Color
+    /// Главная линейка страницы: при появлении и по focusRequest фокус встаёт на её минуты
     let focusMinutes: Bool
+    /// Растёт, когда на странице не осталось фокуса и его надо вернуть
+    let focusRequest: Int
     let onFocusChange: (Bool) -> Void
+    /// Идёт ли ввод цифр с клавиатуры: пока идёт, Return и Esc достаются линейке
+    let onDraftChange: (Bool) -> Void
     let layout: (AnyView, AnyView) -> Layout
     @Binding private var duration: Int
     @State private var scrollUnit: Unit
@@ -46,7 +51,9 @@ struct DurationRuler<Layout: View>: View {
 
     init(title: String, duration: Binding<Int>, style: DurationRulerStyle, range: ClosedRange<Int> = TimerModel.durationRange,
          readoutColor: Color = .primary, accent: Color = Theme.accent, focusMinutes: Bool = false,
+         focusRequest: Int = 0,
          onFocusChange: @escaping (Bool) -> Void = { _ in },
+         onDraftChange: @escaping (Bool) -> Void = { _ in },
          @ViewBuilder layout: @escaping (AnyView, AnyView) -> Layout) {
         self.title = title
         self.style = style
@@ -54,7 +61,9 @@ struct DurationRuler<Layout: View>: View {
         self.readoutColor = readoutColor
         self.accent = accent
         self.focusMinutes = focusMinutes
+        self.focusRequest = focusRequest
         self.onFocusChange = onFocusChange
+        self.onDraftChange = onDraftChange
         self.layout = layout
         _duration = duration
         _scrollUnit = State(initialValue: duration.wrappedValue < 60 ? .seconds : .minutes)
@@ -76,7 +85,14 @@ struct DurationRuler<Layout: View>: View {
                 if let field { selectScrollUnit(field) }
                 onFocusChange(field != nil)
             }
-            .onDisappear { onFocusChange(false) }
+            .onChange(of: focusRequest) {
+                if focusMinutes, focusedUnit == nil { focusedUnit = .minutes }
+            }
+            .onChange(of: draft != nil) { _, drafting in onDraftChange(drafting) }
+            .onDisappear {
+                onFocusChange(false)
+                onDraftChange(false)
+            }
     }
 
     private var readout: some View {

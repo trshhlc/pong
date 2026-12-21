@@ -158,10 +158,7 @@ final class PopupController: NSObject {
     private func showPage(_ page: PopupPresence.Page) {
         guard presence.page != page, isOpen else { return }
         if presence.page == .categories { panel.makeFirstResponder(nil) }
-        withAnimation(Motion.spring) {
-            presence.focusTimerMinutes = page == .timer
-            presence.page = page
-        }
+        withAnimation(Motion.spring) { presence.page = page }
     }
 
     // MARK: - События
@@ -230,7 +227,10 @@ final class PopupController: NSObject {
         let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
         let key = event.keyCode
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
-        if presence.hasDurationFocus && key != space { return false }
+        // Цифры в фокусе всегда, поэтому пробел, Return и Esc работают как кнопки окна.
+        // Пока набирают число, Return и Esc достаются линейке: подтвердить или отменить ввод
+        let windowKey = key == space || (!presence.isDrafting && [escape, enter, keypadEnter].contains(key))
+        if presence.hasDurationFocus && !windowKey { return false }
 
         switch presence.page {
         case .timer:
@@ -275,7 +275,9 @@ final class PopupPresence: ObservableObject {
     enum DurationEditor { case timer, work, rest }
     @Published var isVisible = false
     @Published var page: Page = .timer
-    @Published var focusTimerMinutes = false
+    /// Растёт, когда фокус пропал с цифр: главная линейка страницы забирает его на минуты
+    @Published private(set) var focusRequest = 0
+    private(set) var isDrafting = false
     @Published var contentSize = Metrics.popupSize
     @Published private(set) var presentation = 0
     private var focusedEditors: Set<DurationEditor> = []
@@ -288,15 +290,33 @@ final class PopupPresence: ObservableObject {
         }
     }
 
+    /// На странице с линейками фокус всегда на минутах или секундах. Если он ушёл в никуда,
+    /// возвращаем его на минуты главной линейки. Проверяем на следующем ходу: при переходе
+    /// с одной линейки на другую сначала приходит потеря фокуса, а потом его получение
     func setFocus(_ editor: DurationEditor, active: Bool) {
-        if active { focusedEditors.insert(editor) }
-        else { focusedEditors.remove(editor) }
+        if active {
+            focusedEditors.insert(editor)
+            return
+        }
+        guard focusedEditors.remove(editor) != nil else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.isVisible, !self.hasDurationFocus else { return }
+            self.requestDurationFocus()
+        }
+    }
+
+    func requestDurationFocus() {
+        focusRequest += 1
+    }
+
+    func setDrafting(_ drafting: Bool) {
+        isDrafting = drafting
     }
 
     func beginPresentation(size: NSSize) {
         isVisible = true
         focusedEditors.removeAll()
-        focusTimerMinutes = false
+        isDrafting = false
         page = .timer
         contentSize = size
         presentation += 1
