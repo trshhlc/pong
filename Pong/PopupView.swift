@@ -137,10 +137,9 @@ struct TimerPage: View {
                     }
                 }
                 .overlay {
-                    if !model.isOnBreak {
-                        WorkCategoryMenu(history: history,
-                                         select: model.selectCategory, manage: actions.categories)
-                    }
+                    // На перерыве выбор относится к следующей помидорке: прошлая уже записана
+                    WorkCategoryMenu(history: history,
+                                     select: model.selectCategory, manage: actions.categories)
                 }
                 .padding(.top, 10)
 
